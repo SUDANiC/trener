@@ -125,9 +125,19 @@ function importGarmin(text) {
   save(true);
   return { na, nd: (d.days || []).length, from: d.from, to: d.to };
 }
+function importPlan(text) { // plan treningów przygotowany przez Claude: {format:'trener-plan/1', events:[…], blocks:[…], races:[…]}
+  const d = JSON.parse(text), C = cal(); let n = 0;
+  for (const e of d.events || []) { if (!e.id || C.events.some(x => x.id === e.id) || !SPORT[e.type] || !/^\d{4}-\d{2}-\d{2}$/.test(e.date)) continue; C.events.push({ id: e.id, date: e.date, type: e.type, dur: e.dur || null, title: e.title || null, note: e.note || null, series: e.series }); n++; }
+  for (const b of d.blocks || []) if (!C.blocks.some(x => x.id === b.id)) C.blocks.push(b);
+  for (const r of d.races || []) if (!C.races.some(x => x.id === r.id)) C.races.push(r);
+  save(true);
+  const first = (d.events || []).map(e => e.date).sort()[0];
+  return { n, first };
+}
 function garminImportUi() {
   pickFile('.json,application/json,*/*', (f, text) => {
-    try { const r = importGarmin(text); toast(`Garmin: ${r.na} nowych aktywności, ${r.nd} dni`); render(); }
+    try { if (/"format"\s*:\s*"trener-plan\/1"/.test(text)) { const r = importPlan(text); toast(r.n ? `Dodano do kalendarza: ${r.n} treningów` : "Ten plan jest już w kalendarzu"); if (r.first) { ui.calDay = r.first; ui.calMonth = r.first.slice(0, 7); } return go('#/cal'), render(); }
+      const r = importGarmin(text); toast(`Garmin: ${r.na} nowych aktywności, ${r.nd} dni`); render(); }
     catch (e) { toast('Garmin: ' + e.message); }
   });
 }
@@ -255,7 +265,7 @@ function renderCal() {
     { label: 'Bloki treningowe', icon: '📋', fn: blockList },
     { label: 'Dodaj zawody', icon: '🏁', fn: () => prompt2('Zawody', [{ k: 'n', label: 'Nazwa', v: 'Ironman' }, { k: 'd', label: 'Data (RRRR-MM-DD)', v: sel }], o => { if (o.n && /^\d{4}-\d{2}-\d{2}$/.test(o.d)) { C.races.push({ id: nid(), name: o.n, date: o.d }); save(); renderCal(); } }) },
     ...(C.races.length ? [{ label: 'Usuń zawody…', icon: '🗑️', fn: () => menu(C.races.map(r => ({ label: `${r.name} · ${r.date}`, icon: '🏁', fn: () => confirmBox(`Usunąć ${r.name}?`, () => { C.races = C.races.filter(x => x !== r); save(); renderCal(); }) }))) }] : []),
-    { label: 'Wczytaj plik z Garmina', icon: '⌚', fn: garminImportUi },
+    { label: 'Wczytaj plik z Garmina lub plan od Claude', icon: '⌚', fn: garminImportUi },
     { label: 'Wczytaj historię z Hevy (CSV)', icon: '📥', fn: hevyImportUi }]);
 }
 function eventEditor(ev, date) {
