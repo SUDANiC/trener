@@ -418,7 +418,7 @@ function renderHome() {
   const arch = DB.clients.filter(c => c.archived);
   $app.innerHTML = `${topBar('Podopieczni', { right: `${Drive.icon()}<button class="ib" onclick="go('#/review')" aria-label="Do sprawdzenia">⚠️${amb ? `<span class="dot">${amb}</span>` : ''}</button><button class="ib" onclick="go('#/settings')" aria-label="Ustawienia">⚙️</button>` })}
   <main><input class="search" id="q" placeholder="Szukaj podopiecznego…" value="${esc(ui.search)}">
-  ${q ? '' : measureReminderCard()}
+  ${q ? '' : Drive.banner() + measureReminderCard()}
   ${list.map(c => { const a = ambCount(c); return `<button class="card row" style="width:100%;text-align:left" onclick="go('#/c/${c.id}')">
     <div class="av" style="background:${colorFor(c.name)}">${esc(initials(c.name))}</div>
     <div class="grow"><div style="font-weight:700" class="ell">${esc(c.name)}</div>
@@ -435,7 +435,8 @@ function renderHome() {
   });
 }
 function backupNag() {
-  if (Drive.connected) return '';
+  if (Drive.connected) { const ls = Drive.lastSync(); if (ls && Date.now() - new Date(ls) < 7 * 864e5) return '';
+    return `<div class="card small"><b>☁️ Dawno nie było zapisu na Dysku</b><div class="muted" style="margin:4px 0 8px">${ls ? 'Ostatni: ' + fmtDate(ls) + '.' : 'Jeszcze żadnego.'} Dotknij, aby zalogować się i zapisać.</div><button class="btn sm p" onclick="Drive.syncNow()">Zapisz na Dysku</button></div>`; }
   const last = DB.lastBackup ? new Date(DB.lastBackup) : null;
   const days = last ? (Date.now() - last) / 864e5 : 999;
   if (days < 7) return '';
