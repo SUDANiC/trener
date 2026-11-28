@@ -153,5 +153,91 @@ const Report = (() => {
           { label: 'Wyślij jako obrazek (WhatsApp/Messenger)', icon: '🖼️', fn: () => share(c, s, 'png') },
           { label: 'Podgląd raportu', icon: '👁️', fn: () => modal(`<img src="${preview(c, s)}" style="width:100%;border-radius:12px"><div style="height:10px"></div><button class="btn p w" data-x>Zamknij</button>`, (m, close) => m.querySelector('[data-x]').onclick = close) }]);
   }
-  return { share, menuFor, pages, pdfFromCanvases };
+
+  // ---------------------------------------------------------- dokumenty (ankieta, ocena, pomiary, profil)
+  function docPages(spec) {
+    const cvs = []; let g, y;
+    const page = () => { const cv = document.createElement('canvas'); cv.width = W; cv.height = H; g = cv.getContext('2d'); g.fillStyle = C.bg; g.fillRect(0, 0, W, H); cvs.push(cv); y = M;
+      if (cvs.length > 1) { g.fillStyle = C.muted; g.font = F(500, 22); g.fillText(spec.title + ' · ' + (spec.who || ''), M, y); y += 40; } };
+    const need = h => { if (y + h > H - M) page(); };
+    page();
+    g.fillStyle = C.accent; g.fillRect(M, y, 10, 92);
+    g.fillStyle = C.ink; g.font = F(800, 50); g.fillText(spec.title, M + 30, y + 46);
+    g.fillStyle = C.muted; g.font = F(500, 26); g.fillText(spec.subtitle || '', M + 30, y + 86); y += 130;
+    const LW = 420, VX = M + LW + 20, VW = W - M - VX;
+    for (const sec of spec.sections) {
+      if (sec.h) { need(90); y += 14; g.fillStyle = C.accent; g.font = F(800, 28); g.fillText(sec.h.toUpperCase(), M, y + 28); y += 44; g.fillStyle = C.line; g.fillRect(M, y, W - 2 * M, 2); y += 14; }
+      if (sec.note) { g.font = F(400, 22); const ls = wrap(g, sec.note, W - 2 * M); need(ls.length * 30 + 6); g.fillStyle = C.muted; ls.forEach(l => { g.fillText(l, M, y + 22); y += 30; }); y += 6; }
+      for (const [l, v, flag] of (sec.rows || [])) {
+        g.font = F(500, 24); const ll = wrap(g, l, LW); g.font = F(700, 25); const vl = wrap(g, v || '–', VW);
+        const hh = Math.max(ll.length, vl.length) * 33 + 14; need(hh);
+        if (flag) { g.fillStyle = flag === 'ok' ? '#ecfdf5' : '#fff7ed'; roundRect(g, M - 10, y - 2, W - 2 * M + 20, hh - 4, 10); g.fill(); }
+        g.fillStyle = C.muted; g.font = F(500, 24); ll.forEach((t, i) => g.fillText(t, M, y + 26 + i * 33));
+        g.fillStyle = flag === 'warn' ? C.warn : v ? C.ink : C.line; g.font = F(700, 25); vl.forEach((t, i) => g.fillText(t, VX, y + 26 + i * 33));
+        y += hh; g.fillStyle = C.line; g.fillRect(M, y - 6, W - 2 * M, 1);
+      }
+      for (const it of (sec.list || [])) { g.font = F(500, 25); const ls = wrap(g, it, W - 2 * M - 30); need(ls.length * 34 + 6); g.fillStyle = sec.listColor || C.ink; g.fillText('•', M, y + 26); ls.forEach((t, i) => g.fillText(t, M + 30, y + 26 + i * 34)); y += ls.length * 34 + 6; }
+      if (sec.text) { g.font = F(400, 25); const ls = sec.text.split('\n').flatMap(p => wrap(g, p, W - 2 * M)); for (const t of ls) { need(36); g.fillStyle = C.ink; g.fillText(t, M, y + 26); y += 36; } }
+      if (sec.table) { const { head, rows } = sec.table, n = head.length, c0 = 340, cw = (W - 2 * M - c0) / (n - 1);
+        need(50); g.fillStyle = C.soft; g.fillRect(M, y, W - 2 * M, 44); g.fillStyle = C.accent; g.font = F(700, 22);
+        head.forEach((t, i) => { const x = i ? M + c0 + cw * (i - 1) + cw - 10 : M + 10; g.textAlign = i ? 'right' : 'left'; g.fillText(t, x, y + 30); }); y += 50;
+        for (const r of rows) { need(40); r.forEach((t, i) => { g.textAlign = i ? 'right' : 'left'; g.fillStyle = i ? (i === n - 1 ? C.ink : C.muted) : C.ink; g.font = F(i === n - 1 ? 700 : 500, 23); g.fillText(String(t ?? ''), i ? M + c0 + cw * (i - 1) + cw - 10 : M + 10, y + 27); }); g.textAlign = 'left'; y += 40; g.fillStyle = C.line; g.fillRect(M, y - 4, W - 2 * M, 1); } y += 6; }
+      y += 10;
+    }
+    cvs.forEach((cv, i) => { const x = cv.getContext('2d'); x.fillStyle = C.muted; x.font = F(500, 20); x.fillText(`Trener · ${new Date().toLocaleDateString('pl-PL')}`, M, H - 40); x.textAlign = 'right'; x.fillText(`${i + 1} / ${cvs.length}`, W - M, H - 40); x.textAlign = 'left'; });
+    cvs[cvs.length - 1].usedH = y;
+    return cvs;
+  }
+  const slug = t => String(t || '').toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9ąćęłńóśźż\-]/gi, '');
+  const plainDate = d => d ? new Date(d).toLocaleDateString('pl-PL', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+  function formSpec(c, f) {
+    const S = FORMS[f.type], a = f.a, who = f.member || a.name || c.name;
+    const prev = f.type === 'pomiary' ? formsOf(c, 'pomiary', f.member).filter(x => x.id !== f.id && (x.date || '') < (f.date || '')).sort((x, y) => (y.date || '').localeCompare(x.date || ''))[0] : null;
+    const sections = S.sections.map(sec => {
+      const rows = [];
+      for (const fd of sec.f) {
+        let v = fieldValueText(fd, a), flag = null;
+        if (fd.type === 'test' && a[fd.k]) flag = a[fd.k] === fd.opts[0] ? 'ok' : 'warn';
+        if (fd.type === 'yn' && a[fd.k] === 'Tak' && fd.flag) flag = 'warn';
+        if (prev && v && prev.a[fd.k] != null && prev.a[fd.k] !== '') { const d = parseNum(a[fd.k]) - parseNum(prev.a[fd.k]); if (!isNaN(d)) v += `   (${d > 0 ? '+' : d < 0 ? '−' : '±'}${fmtNum(Math.abs(d))} vs ${new Date(prev.date).toLocaleDateString('pl-PL')})`; }
+        if (!v && (fd.type === 'area' || f.type === 'pomiary')) continue;
+        if (fd.type === 'area' && fd.small) { if (v) rows.push(['Uwagi', v]); continue; }
+        rows.push([fd.l, v, flag]);
+      }
+      return { h: sec.t, note: sec.obs, rows };
+    }).filter(s => s.rows.length);
+    if (f.type === 'ocena') { const fi = assessFindings(f); sections.unshift({ h: 'Do pracy', list: fi.length ? fi : ['Wszystkie testy prawidłowe'], listColor: fi.length ? C.warn : C.ink }); }
+    if (f.type === 'ankieta') { const fl = healthFlags(f); if (fl.length) sections.push({ h: 'Uwagi zdrowotne', list: fl, listColor: C.warn }); }
+    return { title: S.title, who, subtitle: `${who} · ${plainDate(f.date)}`, sections, file: `${f.type}-${slug(who.split(/\s+/)[0])}-${f.date}` };
+  }
+  function profileSpec(c, mem) {
+    const P = profileData(c, mem), a = P.an ? P.an.a : {}, who = a.name || mem || c.name, sections = [];
+    const age = ageOf(a);
+    sections.push({ h: 'Dane', rows: [['Wiek', age ? age + ' lat' : ''], ['Wzrost', a.height ? a.height + ' cm' : ''], ['Telefon', a.phone], ['E-mail', a.email], ['Główny cel', a.goals_p || (a.goals || [])[0] || a.goals_o], ['Pozostałe cele', (a.goals || []).filter(g => g !== a.goals_p).join(', ')], ['Treningi w tygodniu', a.perWeek], ['Preferowane terminy', a.days]].filter(r => r[1]) });
+    if (P.flags.length) sections.push({ h: 'Zdrowie – uwagi', list: P.flags, listColor: C.warn });
+    if (P.oc) sections.push({ h: `Ocena aparatu ruchu (${new Date(P.oc.date).toLocaleDateString('pl-PL')})`, list: P.finds.length ? P.finds : ['Wszystkie testy prawidłowe'], listColor: P.finds.length ? C.warn : C.ink, text: P.oc.a.sum || '' });
+    if (P.ms.length) {
+      const ms = P.ms.length > 5 ? [P.ms[0], ...P.ms.slice(-4)] : P.ms;
+      const keys = MEASURE_KEYS.filter(fd => ms.some(m => m.a[fd.k] != null && m.a[fd.k] !== ''));
+      const head = ['', ...ms.map(m => new Date(m.date).toLocaleDateString('pl-PL', { day: 'numeric', month: 'numeric', year: '2-digit' })), ...(ms.length > 1 ? ['Zmiana'] : [])];
+      const rows = keys.map(fd => { const vs = ms.map(m => parseNum(m.a[fd.k])); const fv = vs.find(v => v != null), lv = vs[vs.length - 1];
+        const d = fv != null && lv != null ? lv - fv : null;
+        return [fd.l.replace(/\s*\(.*\)/, '') + (fd.u ? ` (${fd.u})` : ''), ...vs.map(v => v == null ? '–' : fmtNum(v)), ...(ms.length > 1 ? [d == null ? '' : (d > 0 ? '+' : d < 0 ? '−' : '±') + fmtNum(Math.abs(d))] : [])]; });
+      if (ms.length === 1) head.push(''), rows.forEach(r => r.push(''));
+      sections.push({ h: 'Pomiary', table: { head, rows } });
+    }
+    const fr = P.fr;
+    sections.push({ h: 'Trening', rows: [['Treningi – ostatnie 4 tygodnie', String(fr.w4)], ['Treningi – ostatnie 12 tygodni', String(fr.w12)], ['Wszystkie zapisane treningi', String(fr.all)], ...(fr.last ? [['Ostatni trening', plainDate(fr.last)]] : [])] });
+    if (P.str.length) sections.push({ h: 'Postęp siłowy (najlepszy ciężar)', table: { head: ['Ćwiczenie', 'Start', 'Rekord', 'Ostatnio'], rows: P.str.map(x => [x.name.length > 26 ? x.name.slice(0, 25) + '…' : x.name, fmtNum(x.first) + ' kg', fmtNum(x.max) + ' kg', fmtNum(x.last) + ' kg']) } });
+    return { title: 'Profil podopiecznego', who, subtitle: `${who} · stan na ${plainDate(new Date())}`, sections, file: `profil-${slug(who.split(/\s+/)[0])}-${new Date().toISOString().slice(0, 10)}` };
+  }
+  function docMenu(spec) {
+    const cvs = docPages(spec);
+    menu([{ label: 'Zapisz / wyślij PDF', icon: '📄', fn: () => deliver(pdfFromCanvases(cvs), spec.file + '.pdf', spec.title) },
+          { label: 'Wyślij jako obrazek', icon: '🖼️', fn: async () => { const img = stitch(cvs); const blob = await new Promise(r => img.toBlob(r, 'image/png')); deliver(blob, spec.file + '.png', spec.title); } },
+          { label: 'Podgląd', icon: '👁️', fn: () => modal(`<img src="${stitch(cvs).toDataURL('image/jpeg', .8)}" style="width:100%;border-radius:12px"><div style="height:10px"></div><button class="btn p w" data-x>Zamknij</button>`, (m, close) => m.querySelector('[data-x]').onclick = close) }]);
+  }
+  const formPdf = (c, f) => docMenu(formSpec(c, f));
+  const profilePdf = (c, mem) => docMenu(profileSpec(c, mem));
+  return { share, menuFor, pages, pdfFromCanvases, formPdf, profilePdf, docPages, formSpec, profileSpec };
 })();
