@@ -324,7 +324,7 @@ function strengthProgress(c, member, limit = 8) {
   for (const s of ses) for (const en of s.entries) {
     if (member && en.member && en.member !== member) continue;
     if (member && !en.member && s.member && s.member !== member) continue;
-    const best = Math.max(...en.sets.filter(x => cleanSet(x) && x.kg != null && x.type !== 'W').map(x => +x.kg), -Infinity);
+    const best = Math.max(...en.sets.filter(x => cleanSet(x) && x.kg != null && x.type !== 'w').map(x => +x.kg), -Infinity);
     if (!isFinite(best) || best <= 0) continue;
     const nm = exName(c, en.exId), k = norm(nm);
     if (!map.has(k)) map.set(k, { name: nm, vals: [] });
