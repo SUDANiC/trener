@@ -27,14 +27,17 @@ const Drive = (() => {
     if (el) el.outerHTML = icon();
     const card = document.getElementById('drive-card');
     if (card) card.outerHTML = settingsCard();
+    const bn = document.getElementById('drive-banner');
+    if (bn) bn.outerHTML = banner();
     bindCard();
   }
 
   // ---------------------------------------------------------- logowanie (przekierowanie – pewne w PWA)
-  function authRedirect(action) {
+  function authRedirect(action, silent) {
     const s = Math.random().toString(36).slice(2) + Date.now().toString(36);
-    st.oauthState = s; st.pendingAction = action || 'sync'; st.returnHash = location.hash || '#/'; persist();
+    st.oauthState = s; st.pendingAction = action || 'sync'; st.returnHash = location.hash || '#/'; st.silent = !!silent; persist();
     const p = new URLSearchParams({ client_id: CLIENT_ID, redirect_uri: REDIRECT, response_type: 'token', scope: SCOPE, include_granted_scopes: 'true', state: s });
+    if (silent) p.set('prompt', 'none');
     if (st.email) p.set('login_hint', st.email);
     location.href = 'https://accounts.google.com/o/oauth2/v2/auth?' + p.toString();
   }
@@ -44,7 +47,9 @@ const Drive = (() => {
     const p = new URLSearchParams(h.slice(1));
     const back = st.returnHash || '#/';
     if (p.get('state') && p.get('state') === st.oauthState) {
-      if (p.get('error')) {
+      if (p.get('error') && st.silent) { // ciche odnowienie się nie udało – poprosimy o kliknięcie
+        lastError = ''; st.silentFail = Date.now(); st.pendingAction = null;
+      } else if (p.get('error')) {
         lastError = p.get('error') === 'access_denied' ? 'Odmówiono dostępu (dodaj swój Gmail jako użytkownika testowego)' : 'Błąd logowania: ' + p.get('error');
         st.pendingAction = null;
       } else {
@@ -52,7 +57,7 @@ const Drive = (() => {
         st.exp = Date.now() + (parseInt(p.get('expires_in'), 10) || 3600) * 1000;
       }
     }
-    st.oauthState = null; persist();
+    st.oauthState = null; st.silent = false; persist();
     history.replaceState(null, '', location.pathname + back);
     return true;
   }
@@ -222,17 +227,25 @@ const Drive = (() => {
     clearTimeout(timer);
     timer = setTimeout(() => push(false), 4000);
   }
+  // ciche odnowienie sesji Google (bez klikania), najwyżej raz na 10 min i nie w trakcie treningu
+  function canSilent() {
+    return st.connected && !tokenOk() && navigator.onLine && !/\/w\//.test(location.hash) && !document.querySelector('.modal-bg')
+      && (!st.silentAt || Date.now() - st.silentAt > 10 * 60000) && (!st.silentFail || Date.now() - st.silentFail > 6 * 3600000);
+  }
+  function renewSilently() { if (!canSilent()) return false; st.silentAt = Date.now(); persist(); authRedirect('sync', true); return true; }
   function init() {
     if (!st.connected && st.pendingAction !== 'connect') return;
     if (st.pendingAction === 'connect') { if (tokenOk()) finishConnect(); else { st.pendingAction = null; persist(); setState(lastError ? 'error' : 'off'); if (lastError) toast(lastError); } return; }
     st.pendingAction = null; persist();
     if (tokenOk()) checkRemote();
-    else setState(lastError ? 'error' : 'auth');
+    else { setState(lastError ? 'error' : 'auth'); setTimeout(renewSilently, 800); }
   }
+  window.addEventListener('hashchange', () => { if (dirty() && !tokenOk()) setTimeout(renewSilently, 300); });
   window.addEventListener('online', () => { if (st.connected && dirty()) push(false); });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden' && st.connected && dirty() && tokenOk()) { clearTimeout(timer); push(false); }
     if (document.visibilityState === 'visible' && st.connected && tokenOk() && !busy) checkRemote();
+    else if (document.visibilityState === 'visible' && st.connected && !tokenOk()) setTimeout(renewSilently, 800);
   });
 
   function icon() {
@@ -267,5 +280,16 @@ const Drive = (() => {
       if (a === 'off') confirmBox('Odłączyć Dysk Google? Dane na telefonie i na Dysku zostaną, ale przestaną się synchronizować.', disconnect, 'Odłącz');
     });
   }
-  return { handleRedirect, init, connect, syncNow, schedule, icon, settingsCard, bindCard, get connected() { return !!st.connected; } };
+  function ago(iso) { if (!iso) return 'nigdy'; const m = (Date.now() - new Date(iso)) / 60000; return m < 60 ? Math.max(1, Math.round(m)) + ' min' : m < 2880 ? Math.round(m / 60) + ' godz.' : Math.round(m / 1440) + ' dni'; }
+  function banner() {
+    const none = '<div id="drive-banner"></div>';
+    if (!st.connected || !dirty() || state === 'syncing' || (state === 'pending' && navigator.onLine)) return none;
+    const off = !navigator.onLine;
+    if (off && st.lastSync && Date.now() - new Date(st.lastSync) < 864e5) return none;
+    return `<div class="card" id="drive-banner" style="border-color:${off ? 'var(--warn)' : 'var(--bad)'};background:${off ? 'rgba(245,158,11,.10)' : 'rgba(239,68,68,.12)'}" ${off ? '' : 'onclick="Drive.syncNow()"'}>
+      <b>${off ? '📴 Brak internetu' : '⚠️ Zmiany nie są zapisane na Dysku'}</b>
+      <div class="small" style="margin-top:4px">Ostatni zapis na Dysku: ${ago(st.lastSync)} temu.${off ? ' Wyślę, gdy wróci zasięg.' : ' Dane są tylko na tym telefonie.'}</div>
+      ${off ? '' : `<button class="btn p w" style="margin-top:8px">🔑 Zaloguj i zapisz teraz</button>`}</div>`;
+  }
+  return { banner, lastSync: () => st.lastSync, handleRedirect, init, connect, syncNow, schedule, icon, settingsCard, bindCard, get connected() { return !!st.connected; } };
 })();
