@@ -102,8 +102,8 @@ const FORMS = {
       { t: 'Podsumowanie', f: [{ k: 'sum', l: 'Wnioski i priorytety do pracy', type: 'area' }] },
     ],
   },
-  pomiary: {
-    title: 'Pomiary ciała', icon: '📏',
+  obwody: {
+    title: 'Obwody ciała', icon: '📏', meas: 1,
     sections: [
       { t: 'Obwody (cm)', f: [
         { k: 'chest', l: 'Klatka piersiowa', type: 'num', u: 'cm' },
@@ -113,7 +113,13 @@ const FORMS = {
         { k: 'hips', l: 'Biodra (najszerszy punkt pośladków)', type: 'num', u: 'cm', down: 1, extra: 1 },
         { k: 'waistMin', l: 'Talia w najwęższym miejscu', type: 'num', u: 'cm', down: 1, extra: 1 },
         { k: 'calf', l: 'Łydka', type: 'num', u: 'cm', extra: 1 }] },
-      { t: 'Tanita – skład ciała', f: [
+      { t: 'Uwagi', f: [{ k: 'note', l: 'Uwagi do pomiaru', type: 'area', small: 1 }] },
+    ],
+  },
+  tanita: {
+    title: 'Tanita – skład ciała', icon: '⚖️', meas: 1,
+    sections: [
+      { t: 'Skład ciała', f: [
         { k: 'weight', l: 'Masa ciała', type: 'num', u: 'kg' },
         { k: 'fatPct', l: 'Tkanka tłuszczowa', type: 'num', u: '%', down: 1 },
         { k: 'fatKg', l: 'Masa tłuszczu', type: 'num', u: 'kg', down: 1 },
@@ -143,18 +149,56 @@ const FORMS = {
     ],
   },
 };
-const MEASURE_KEYS = FORMS.pomiary.sections.slice(0, 2).flatMap(s => s.f);
+const MEAS = ['obwody', 'tanita'];
+const measKeys = type => FORMS[type].sections.filter(x => !x.onlyIf).flatMap(x => x.f).filter(fd => fd.type === 'num');
+const MEASURE_KEYS = measKeys('obwody').concat(measKeys('tanita'));
+const ALL_MEAS_FIELDS = MEAS.flatMap(t => FORMS[t].sections.flatMap(x => x.f));
+// ankieta: pola osobiste nigdy nie są wspólne w parze
+FORMS.ankieta.share = 1;
+FORMS.ankieta.sections[0].f.forEach(fd => fd.personal = 1);
+FORMS.ankieta.sections.forEach(sec => sec.f.forEach(fd => { if (fd.k === 'pregnancy') fd.personal = 1; }));
 
 // ---------------------------------------------------------- dane
+function migrateForms(c) { // dawne „pomiary” (obwody + Tanita razem) → dwa osobne wpisy
+  const ob = new Set(FORMS.obwody.sections.flatMap(x => x.f).map(fd => fd.k));
+  const out = [];
+  for (const f of c.forms) {
+    if (f.type !== 'pomiary') { out.push(f); continue; }
+    const A = {}, B = {};
+    for (const [k, v] of Object.entries(f.a)) (ob.has(k) && k !== 'note' ? A : B)[k] = v;
+    const has = o => Object.entries(o).some(([k, v]) => k !== 'height' && v != null && v !== '');
+    if (has(A)) out.push({ ...f, id: f.id, type: 'obwody', a: A, src: undefined });
+    if (has(B) || !has(A)) out.push({ ...f, id: has(A) ? nid() : f.id, type: 'tanita', a: B });
+  }
+  c.forms = out; save();
+}
 function formsOf(c, type, member) {
-  return (c.forms || []).filter(f => (!type || f.type === type) && (!member || !f.member || f.member === member)).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  if (c.forms && c.forms.some(f => f.type === 'pomiary')) migrateForms(c);
+  const types = type === 'pomiary' ? MEAS : type ? [type] : null;
+  return (c.forms || []).filter(f => (!types || types.includes(f.type)) && (!member || !f.member || f.member === member)).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+}
+function groupOf(c, f) {
+  if (!f.gid) return [f];
+  const g = (c.forms || []).filter(x => x.gid === f.gid), ord = c.members || [];
+  return g.sort((x, y) => ord.indexOf(x.member) - ord.indexOf(y.member));
+}
+function prevOf(c, f) {
+  return formsOf(c, f.type, f.member).filter(x => x.id !== f.id && (!f.member || x.member === f.member) && (x.date || '') < (f.date || '')).sort((x, y) => (y.date || '').localeCompare(x.date || ''))[0] || null;
+}
+function formEmpty(f) {
+  return !Object.entries(f.a).some(([k, v]) => !['name', 'height'].includes(k) && v != null && v !== '' && !(Array.isArray(v) && !v.length));
 }
 function newForm(c, type, member) {
-  const f = { id: nid(), type, date: new Date().toISOString().slice(0, 10), member: member || null, a: {} };
-  if (type === 'ankieta') { f.a.name = member || c.name; const prev = formsOf(c, 'ankieta', member)[0]; if (prev) for (const k of ['age', 'birth', 'height', 'phone', 'email']) if (prev.a[k]) f.a[k] = prev.a[k]; }
-  if (type === 'pomiary') { const an = formsOf(c, 'ankieta', member)[0]; if (an && an.a.height) f.a.height = an.a.height; }
-  (c.forms = c.forms || []).push(f); save(true);
-  go(`#/c/${c.id}/f/${f.id}`);
+  const today = new Date().toISOString().slice(0, 10);
+  const who = (c.members || []).length >= 2 ? c.members : [member || null], gid = who.length > 1 ? nid() : undefined, made = [];
+  for (const m of who) {
+    const f = { id: nid(), type, date: today, member: m, a: {} };
+    if (gid) { f.gid = gid; f.shared = {}; }
+    if (type === 'ankieta') { f.a.name = m || c.name; const prev = formsOf(c, 'ankieta', m).find(x => !m || x.member === m); if (prev) for (const k of ['age', 'birth', 'height', 'phone', 'email']) if (prev.a[k]) f.a[k] = prev.a[k]; }
+    (c.forms = c.forms || []).push(f); made.push(f);
+  }
+  save(true);
+  go(`#/c/${c.id}/f/${made[0].id}`);
 }
 const PHYSIQUE = ['', 'Ukryta otyłość', 'Otyły', 'Silnie zbudowany', 'Niewysportowany', 'Normalny', 'Standardowo umięśniony', 'Szczupły', 'Szczupły, umięśniony', 'Bardzo umięśniony'];
 function fieldValueText(fd, a) {
@@ -191,48 +235,71 @@ function assessFindings(f) {
   return out;
 }
 
-// ---------------------------------------------------------- edycja formularza
+// ---------------------------------------------------------- edycja formularza (jedna osoba lub para na jednej karcie)
 function renderForm(c, fid) {
-  const f = (c.forms || []).find(x => x.id === fid); if (!f) return go('#/c/' + c.id);
-  const S = FORMS[f.type], a = f.a;
-  const prevM = f.type === 'pomiary' ? formsOf(c, 'pomiary', f.member).filter(x => x.id !== f.id && (x.date || '') <= (f.date || '')).sort((x, y) => (y.date || '').localeCompare(x.date || ''))[0] : null;
-  const fld = fd => {
-    const v = a[fd.k], id = 'f_' + fd.k;
-    const lab = `<span>${esc(fd.l)}${fd.extra ? ' <span class="chip" style="height:18px;font-size:10px">dodatkowo</span>' : ''}</span>`;
-    if (fd.type === 'area') return `<label class="field">${lab}<textarea class="inp" data-f="${fd.k}" style="min-height:${fd.small ? 60 : 90}px">${esc(v || '')}</textarea></label>`;
-    if (fd.type === 'radio' || fd.type === 'test') return `<div class="field">${lab}<div class="chips">${fd.opts.map((o, i) => `<button class="opt ${v === o ? 'on' : ''} ${fd.type === 'test' && i > 0 && v === o ? 'bad' : ''}" data-r="${fd.k}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`;
-    if (fd.type === 'yn') return `<div class="field">${lab}<div class="chips">${YN.map(o => `<button class="opt ${v === o ? 'on' : ''}" data-r="${fd.k}" data-v="${o}">${o}</button>`).join('')}</div>${v === 'Tak' ? `<input class="inp" data-f="${fd.k}_d" placeholder="${esc(fd.det || 'Szczegóły')}" value="${esc(a[fd.k + '_d'] || '')}" style="margin-top:6px">` : ''}</div>`;
-    if (fd.type === 'scale') return `<div class="field">${lab}<div class="chips">${Array.from({ length: fd.max }, (_, i) => `<button class="opt sq ${String(v) === String(i + 1) ? 'on' : ''}" data-r="${fd.k}" data-v="${i + 1}">${i + 1}</button>`).join('')}</div></div>`;
+  const f0 = (c.forms || []).find(x => x.id === fid); if (!f0) return go('#/c/' + c.id);
+  const G = groupOf(c, f0), multi = G.length > 1, S = FORMS[f0.type];
+  const isShared = fd => multi && S.share && !fd.personal && !!(G[0].shared || {})[fd.k];
+  const tg = fi => fi === 'all' ? G : [G[fi]];
+  const base = fi => G[fi === 'all' ? 0 : fi].a;
+  const prevs = G.map(f => S.meas ? prevOf(c, f) : null);
+  const control = (fd, fi) => {
+    const a = base(fi), v = a[fd.k], d = `data-fi="${fi}"`;
+    if (fd.type === 'area') return `<textarea class="inp" ${d} data-f="${fd.k}" style="min-height:${fd.small || multi ? 60 : 90}px">${esc(v || '')}</textarea>`;
+    if (fd.type === 'radio' || fd.type === 'test') return `<div class="chips">${fd.opts.map((o, i) => `<button class="opt ${v === o ? 'on' : ''} ${fd.type === 'test' && i > 0 && v === o ? 'bad' : ''}" ${d} data-r="${fd.k}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
+    if (fd.type === 'yn') return `<div class="chips">${YN.map(o => `<button class="opt ${v === o ? 'on' : ''}" ${d} data-r="${fd.k}" data-v="${o}">${o}</button>`).join('')}</div>${v === 'Tak' ? `<input class="inp" ${d} data-f="${fd.k}_d" placeholder="${esc(fd.det || 'Szczegóły')}" value="${esc(a[fd.k + '_d'] || '')}" style="margin-top:6px">` : ''}`;
+    if (fd.type === 'scale') return `<div class="chips">${Array.from({ length: fd.max }, (_, i) => `<button class="opt sq ${String(v) === String(i + 1) ? 'on' : ''}" ${d} data-r="${fd.k}" data-v="${i + 1}">${i + 1}</button>`).join('')}</div>`;
     if (fd.type === 'multi') { const arr = v || [];
-      return `<div class="field">${lab}${fd.opts.map(o => `<div class="row" style="padding:4px 0"><button class="opt ${arr.includes(o) ? 'on' : ''}" data-m="${fd.k}" data-v="${esc(o)}" style="flex:1;text-align:left">${esc(o)}</button>${fd.prio ? `<button class="ib" data-pr="${fd.k}" data-v="${esc(o)}" style="opacity:${a[fd.k + '_p'] === o ? 1 : .3}">⭐</button>` : ''}</div>`).join('')}
-      ${fd.other ? `<input class="inp" data-f="${fd.k}_o" placeholder="${esc(fd.other)} (jaki?)" value="${esc(a[fd.k + '_o'] || '')}" style="margin-top:4px">` : ''}</div>`; }
-    if (fd.type === 'lr') return `<div class="field">${lab}<div class="row"><input class="inp" inputmode="decimal" data-f="${fd.k}_p" placeholder="Prawa" value="${esc(a[fd.k + '_p'] || '')}"><input class="inp" inputmode="decimal" data-f="${fd.k}_l" placeholder="Lewa" value="${esc(a[fd.k + '_l'] || '')}"></div></div>`;
+      return fd.opts.map(o => `<div class="row" style="padding:3px 0"><button class="opt ${arr.includes(o) ? 'on' : ''}" ${d} data-m="${fd.k}" data-v="${esc(o)}" style="flex:1;text-align:left">${esc(o)}</button>${fd.prio ? `<button class="ib" ${d} data-pr="${fd.k}" data-v="${esc(o)}" style="opacity:${a[fd.k + '_p'] === o ? 1 : .3}">⭐</button>` : ''}</div>`).join('')
+        + (fd.other ? `<input class="inp" ${d} data-f="${fd.k}_o" placeholder="${esc(fd.other)} (jaki?)" value="${esc(a[fd.k + '_o'] || '')}" style="margin-top:4px">` : ''); }
+    if (fd.type === 'lr') return `<div class="row"><input class="inp" inputmode="decimal" ${d} data-f="${fd.k}_p" placeholder="Prawa" value="${esc(a[fd.k + '_p'] || '')}"><input class="inp" inputmode="decimal" ${d} data-f="${fd.k}_l" placeholder="Lewa" value="${esc(a[fd.k + '_l'] || '')}"></div>`;
     const t = fd.type === 'num' ? 'inputmode="decimal"' : fd.type === 'date' ? 'type="date"' : fd.type === 'tel' ? 'type="tel"' : fd.type === 'email' ? 'type="email"' : '';
-    const pv = prevM && parseNum(prevM.a[fd.k]) != null ? `<em class="tiny muted"> · poprzednio ${fmtNum(parseNum(prevM.a[fd.k]))}${fd.u ? ' ' + fd.u : ''}</em>` : '';
-    return `<label class="field"><span>${esc(fd.l)}${fd.u ? ` (${fd.u})` : ''}${fd.extra ? ' <span class="chip" style="height:18px;font-size:10px">dodatkowo</span>' : ''}${pv}</span><input class="inp" ${t} data-f="${fd.k}" value="${esc(typeof v === 'number' ? fmtNum(v) : v ?? '')}" placeholder="${esc(fd.ph || '')}"></label>`;
+    const pv = fi !== 'all' && prevs[fi] ? parseNum(prevs[fi].a[fd.k]) : null;
+    return `<input class="inp" ${t} ${d} data-f="${fd.k}" value="${esc(typeof v === 'number' ? fmtNum(v) : v ?? '')}" placeholder="${esc(pv != null ? 'poprzednio ' + fmtNum(pv) : fd.ph || '')}">`;
   };
+  const fld = fd => {
+    const canShare = multi && S.share && !fd.personal, sh = isShared(fd);
+    const lab = `<div class="flab"><span>${esc(fd.l)}${fd.u ? ` (${fd.u})` : ''}${fd.extra ? ' <i class="xtra">dodatkowo</i>' : ''}</span>${canShare ? `<button class="shr ${sh ? 'on' : ''}" data-sh="${fd.k}">${sh ? '🔗 wspólne' : '🔗 wspólne?'}</button>` : ''}</div>`;
+    if (!multi) return `<div class="field">${lab}${control(fd, 0)}</div>`;
+    if (sh) return `<div class="field">${lab}${control(fd, 'all')}</div>`;
+    if (fd.type === 'num') return `<div class="field">${lab}<div class="mgrid">${G.map((g, i) => `<div><b style="color:${memberColor(c, g.member)}">${esc(g.member)}</b>${control(fd, i)}</div>`).join('')}</div></div>`;
+    const compact = ['text', 'tel', 'email', 'date', 'lr'].includes(fd.type);
+    return `<div class="field">${lab}${G.map((g, i) => `<div class="${compact ? 'mrow' : 'mblk'}"><b style="color:${memberColor(c, g.member)}">${esc(g.member)}</b>${compact ? `<div class="grow">${control(fd, i)}</div>` : control(fd, i)}</div>`).join('')}</div>`;
+  };
+  const anyVal = (sec) => sec.f.some(fd => G.some(g => g.a[fd.k] != null && g.a[fd.k] !== ''));
+  const changes = S.meas ? G.map((g, i) => { const cs = changeSummary(prevs[i], g); return cs.length ? `<div class="card"><b>📊 ${multi ? esc(g.member) + ' – z' : 'Z'}miany od ${fmtDate(prevs[i].date)}</b>${cs.map(x => `<div class="small" style="margin-top:4px">• ${esc(x)}</div>`).join('')}</div>` : ''; }).join('') : '';
+  const bmi = f0.type === 'tanita' ? G.map(g => { const an = formsOf(c, 'ankieta', g.member).find(x => !g.member || x.member === g.member); const h = parseNum(g.a.height) || (an && parseNum(an.a.height)), w = parseNum(g.a.weight);
+    return h && w ? `<div class="small muted">BMI z wagi i wzrostu${multi ? ' – ' + esc(g.member) : ''}: <b>${(w / Math.pow(h / 100, 2)).toFixed(1)}</b></div>` : ''; }).join('') : '';
   $app.innerHTML = `${topBar(S.icon + ' ' + S.title, { back: 1, right: `<button class="ib" id="fm">⋯</button>` })}<main>
-  <div class="row" style="margin-bottom:12px"><label class="field grow" style="margin:0"><span>Data</span><input class="inp" type="date" id="fdate" value="${esc(f.date || '')}"></label>
-  ${(c.members || []).length ? `<label class="field grow" style="margin:0"><span>Osoba</span><select class="inp" id="fmem"><option value="">—</option>${c.members.map(m => `<option ${f.member === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>` : ''}</div>
-  <div class="small muted" style="margin-bottom:6px">${esc(c.name)} · zapisuje się automatycznie</div>
-  ${prevM ? (() => { const cs = changeSummary(prevM, f); return cs.length ? `<div class="card"><b>📊 Zmiany od ${fmtDate(prevM.date)}</b>${cs.map(x => `<div class="small" style="margin-top:4px">• ${esc(x)}</div>`).join('')}</div>` : ''; })() : ''}
-  ${f.type === 'pomiary' ? `<button class="btn w" id="ftan" style="margin-bottom:6px">📥 Wczytaj wyniki z pliku Tanity</button>${f.src === 'tanita' ? '<div class="tiny muted" style="margin-bottom:6px">✓ Skład ciała wczytany z Tanity – dopisz obwody.</div>' : ''}` : ''}
-  ${S.sections.filter(sec => !sec.onlyIf || sec.f.some(fd => a[fd.k] != null && a[fd.k] !== '')).map(sec => `<div class="sec">${esc(sec.t)}</div>${sec.obs ? `<div class="tiny muted" style="margin:-4px 2px 8px">${esc(sec.obs)}</div>` : ''}<div class="card">${sec.f.map(fld).join('')}</div>`).join('')}
-  ${f.type === 'pomiary' && a.weight && (a.height || formsOf(c, 'ankieta', f.member)[0]) ? (() => { const h = parseFloat(a.height || (formsOf(c, 'ankieta', f.member)[0] || { a: {} }).a.height); return h ? `<div class="small muted" style="margin-bottom:10px">BMI z wagi i wzrostu: <b>${(parseFloat(a.weight) / Math.pow(h / 100, 2)).toFixed(1)}</b></div>` : ''; })() : ''}
+  <div class="row" style="margin-bottom:8px"><label class="field grow" style="margin:0"><span>Data</span><input class="inp" type="date" id="fdate" value="${esc(f0.date || '')}"></label>
+  ${!multi && (c.members || []).length ? `<label class="field grow" style="margin:0"><span>Osoba</span><select class="inp" id="fmem"><option value="">—</option>${c.members.map(m => `<option ${f0.member === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>` : ''}</div>
+  <div class="small muted" style="margin-bottom:8px">${multi ? '👥 ' + G.map(g => esc(g.member)).join(' + ') + (S.share ? ' · „🔗 wspólne” = jedna odpowiedź dla obojga' : '') : esc(c.name)} · zapisuje się automatycznie</div>
+  ${f0.type === 'tanita' ? `<div class="row" style="gap:6px;margin-bottom:8px;flex-wrap:wrap">${G.map((g, i) => `<button class="btn sm grow" data-tan="${i}">📥 Plik Tanity${multi ? ' – ' + esc(g.member) : ''}</button>`).join('')}</div>` : ''}
+  ${changes}
+  ${S.sections.filter(sec => !sec.onlyIf || anyVal(sec)).map(sec => `<div class="sec">${esc(sec.t)}</div>${sec.obs ? `<div class="tiny muted" style="margin:-4px 2px 8px">${esc(sec.obs)}</div>` : ''}<div class="card">${sec.f.map(fld).join('')}</div>`).join('')}
+  ${bmi ? `<div style="margin-bottom:10px">${bmi}</div>` : ''}
   <div class="row"><button class="btn grow" id="fpdf">📄 PDF</button><button class="btn p grow" id="fok">✓ Gotowe</button></div></main>`;
   const rerender = () => { const y = scrollY; renderForm(c, fid); scrollTo(0, y); };
-  $app.querySelectorAll('[data-f]').forEach(i => i.oninput = () => { a[i.dataset.f] = i.value; save(); });
-  $app.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { const k = b.dataset.r; a[k] = a[k] === b.dataset.v ? null : b.dataset.v; save(); rerender(); });
-  $app.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { const k = b.dataset.m, arr = a[k] = a[k] || [], i = arr.indexOf(b.dataset.v); i < 0 ? arr.push(b.dataset.v) : arr.splice(i, 1); save(); rerender(); });
-  $app.querySelectorAll('[data-pr]').forEach(b => b.onclick = () => { const k = b.dataset.pr; a[k + '_p'] = a[k + '_p'] === b.dataset.v ? null : b.dataset.v; const arr = a[k] = a[k] || []; if (a[k + '_p'] && !arr.includes(b.dataset.v)) arr.push(b.dataset.v); save(); rerender(); });
-  document.getElementById('fdate').onchange = e => { f.date = e.target.value; save(); };
-  const fm = document.getElementById('fmem'); if (fm) fm.onchange = () => { f.member = fm.value || null; save(); };
-  document.getElementById('fok').onclick = () => { save(true); location.replace('#/c/' + c.id); };
-  document.getElementById('fpdf').onclick = () => Report.formPdf(c, f);
-  const ft = document.getElementById('ftan'); if (ft) ft.onclick = () => tanitaImport(c, f.member, f);
+  const fiOf = el => el.dataset.fi === 'all' ? 'all' : +el.dataset.fi;
+  $app.querySelectorAll('[data-f]').forEach(i => i.oninput = () => { tg(fiOf(i)).forEach(g => g.a[i.dataset.f] = i.value); save(); });
+  $app.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { const k = b.dataset.r, fi = fiOf(b), nv = base(fi)[k] === b.dataset.v ? null : b.dataset.v; tg(fi).forEach(g => g.a[k] = nv); save(); rerender(); });
+  $app.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { const k = b.dataset.m, fi = fiOf(b), arr = (base(fi)[k] || []).slice(), i = arr.indexOf(b.dataset.v); i < 0 ? arr.push(b.dataset.v) : arr.splice(i, 1); tg(fi).forEach(g => g.a[k] = arr.slice()); save(); rerender(); });
+  $app.querySelectorAll('[data-pr]').forEach(b => b.onclick = () => { const k = b.dataset.pr, fi = fiOf(b), a = base(fi), p = a[k + '_p'] === b.dataset.v ? null : b.dataset.v, arr = (a[k] || []).slice(); if (p && !arr.includes(p)) arr.push(p); tg(fi).forEach(g => { g.a[k + '_p'] = p; g.a[k] = arr.slice(); }); save(); rerender(); });
+  $app.querySelectorAll('[data-sh]').forEach(b => b.onclick = () => { const k = b.dataset.sh, on = !(G[0].shared || {})[k];
+    G.forEach(g => (g.shared = g.shared || {})[k] = on);
+    if (on) { const src = G.find(g => Object.keys(g.a).some(x => (x === k || x.startsWith(k + '_')) && g.a[x] != null && g.a[x] !== '' && !(Array.isArray(g.a[x]) && !g.a[x].length))) || G[0];
+      for (const x of Object.keys(src.a)) if (x === k || x.startsWith(k + '_')) G.forEach(g => g.a[x] = Array.isArray(src.a[x]) ? src.a[x].slice() : src.a[x]); }
+    save(); rerender(); });
+  document.getElementById('fdate').onchange = e => { G.forEach(g => g.date = e.target.value); save(); };
+  const fm = document.getElementById('fmem'); if (fm) fm.onchange = () => { f0.member = fm.value || null; save(); };
+  $app.querySelectorAll('[data-tan]').forEach(b => b.onclick = () => { const g = G[+b.dataset.tan]; tanitaImport(c, g.member, g, () => rerender()); });
+  document.getElementById('fok').onclick = () => {
+    if (multi) { const empty = G.filter(formEmpty); if (empty.length && empty.length < G.length) c.forms = c.forms.filter(x => !empty.includes(x)); }
+    save(true); location.replace('#/c/' + c.id); };
+  document.getElementById('fpdf').onclick = () => Report.formPdf(c, f0);
   document.getElementById('fm').onclick = () => menu([
-    { label: 'Zapisz / wyślij PDF', icon: '📄', fn: () => Report.formPdf(c, f) },
-    { label: 'Usuń', icon: '🗑️', danger: 1, fn: () => confirmBox(`Usunąć: ${S.title.toLowerCase()} z ${f.date}?`, () => { c.forms = c.forms.filter(x => x !== f); save(true); location.replace('#/c/' + c.id); }) }]);
+    { label: 'Zapisz / wyślij PDF', icon: '📄', fn: () => Report.formPdf(c, f0) },
+    { label: multi ? 'Usuń (obie osoby)' : 'Usuń', icon: '🗑️', danger: 1, fn: () => confirmBox(`Usunąć: ${S.title.toLowerCase()} z ${f0.date}?`, () => { c.forms = c.forms.filter(x => !G.includes(x)); save(true); location.replace('#/c/' + c.id); }) }]);
 }
 
 // ---------------------------------------------------------- profil podopiecznego
@@ -248,8 +315,8 @@ function deltaHtml(fd, d) {
   const col = good == null ? 'var(--muted)' : good ? 'var(--ok,#2fbf71)' : 'var(--warn,#f0a020)';
   return `<span class="tiny" style="color:${col};font-weight:700">${d > 0 ? '+' : '−'}${fmtNum(Math.abs(d))}</span>`;
 }
-function measureSeries(c, member) { // od najstarszych
-  return formsOf(c, 'pomiary', member).slice().reverse();
+function measureSeries(c, member, type) { // od najstarszych
+  return formsOf(c, type, member).filter(f => !member || !f.member || f.member === member).filter(f => !formEmpty(f)).reverse();
 }
 function strengthProgress(c, member, limit = 8) {
   const ses = sortedSessions(c).slice().reverse().filter(s => !s.live);
@@ -277,8 +344,8 @@ function ageOf(a) {
 }
 function profileData(c, member) {
   const an = formsOf(c, 'ankieta', member)[0], oc = formsOf(c, 'ocena', member)[0];
-  const ms = measureSeries(c, member);
-  return { an, oc, ms, flags: healthFlags(an), finds: assessFindings(oc), str: strengthProgress(c, member), fr: trainFreq(c, member) };
+  const ob = measureSeries(c, member, 'obwody'), ta = measureSeries(c, member, 'tanita');
+  return { an, oc, ob, ta, flags: healthFlags(an), finds: assessFindings(oc), str: strengthProgress(c, member), fr: trainFreq(c, member) };
 }
 function clientProfile(c) {
   const mem = (c.members || []).length ? (ui.pm && ui.pm[c.id]) || c.members[0] : null;
@@ -288,7 +355,8 @@ function clientProfile(c) {
   let h = '';
   if (mem) h += `<div class="chips" style="margin-bottom:10px">${c.members.map(m => `<button class="opt ${m === mem ? 'on' : ''}" data-pm="${esc(m)}">${esc(m)}</button>`).join('')}</div>`;
   h += `<div class="row" style="gap:8px;margin-bottom:12px;flex-wrap:wrap">
-    <button class="btn sm grow" data-nf="ankieta">📝 Ankieta</button><button class="btn sm grow" data-nf="ocena">🧍 Ocena ruchu</button><button class="btn sm grow" data-nf="pomiary">📏 Pomiary</button><button class="btn sm grow" id="ptan">📥 Plik Tanity</button></div>`;
+    <button class="btn sm grow" data-nf="ankieta">📝 Ankieta</button><button class="btn sm grow" data-nf="ocena">🧍 Ocena ruchu</button><button class="btn sm grow" data-nf="obwody">📏 Obwody</button></div>
+  <div class="row" style="gap:8px;margin:-4px 0 12px"><button class="btn sm grow" data-nf="tanita">⚖️ Tanita – wpisz</button><button class="btn sm grow" id="ptan">📥 Tanita – z pliku${mem ? ' (' + esc(mem) + ')' : ''}</button></div>`;
   const due = measureDue(c).find(d => (d.member || null) === (mem || null));
   if (due && due.due) h += `<div class="small ${due.days <= 7 ? 'hl' : 'muted'}" style="margin:-4px 2px 10px">📅 Następny pomiar: ${dueText(due)}</div>`;
   // karta osobowa
@@ -299,15 +367,17 @@ function clientProfile(c) {
     ${a.days ? `<div class="tiny muted" style="margin-top:6px">🗓️ ${esc(a.days)}</div>` : ''}</div>`;
   if (P.flags.length) h += `<div class="card flag"><b>⚠️ Zdrowie – uwaga</b>${P.flags.map(f => `<div class="small" style="margin-top:4px">• ${esc(f)}</div>`).join('')}</div>`;
   if (P.oc) h += `<div class="card"><div class="row"><b class="grow">🧍 Do pracy (ocena ${fmtDate(P.oc.date)})</b></div>${P.finds.length ? P.finds.map(f => `<div class="small" style="margin-top:4px">• ${esc(f)}</div>`).join('') : '<div class="small muted">Wszystkie testy prawidłowe 👍</div>'}${P.oc.a.sum ? `<div class="small" style="margin-top:8px;white-space:pre-wrap"><b>Wnioski:</b> ${esc(P.oc.a.sum)}</div>` : ''}</div>`;
-  // pomiary
-  if (P.ms.length) {
-    const first = P.ms[0], last = P.ms[P.ms.length - 1];
-    const rows = MEASURE_KEYS.filter(fd => P.ms.some(m => m.a[fd.k] != null && m.a[fd.k] !== '')).map(fd => {
-      const vals = P.ms.map(m => parseNum(m.a[fd.k])); const lv = parseNum(last.a[fd.k]), fv = vals.find(v => v != null);
-      return `<div class="list-i" style="padding:7px 0"><div class="grow small">${esc(fd.l.replace(/\s*\(.*\)/, ''))}</div>${spark(vals, 70, 22)}<div style="min-width:74px;text-align:right"><b>${lv != null ? fmtNum(lv) : '–'}</b>${fd.k === 'physique' && PHYSIQUE[lv] ? `<br><span class="tiny muted">${PHYSIQUE[lv]}</span>` : ''} <span class="tiny muted">${fd.u || ''}</span><br>${P.ms.length > 1 && lv != null && fv != null ? deltaHtml(fd, lv - fv) : ''}</div></div>`;
+  // pomiary: obwody i Tanita osobno
+  const mtab = (ms, type, title) => {
+    if (!ms.length) return '';
+    const first = ms[0], last = ms[ms.length - 1];
+    const rows = measKeys(type).filter(fd => ms.some(m => parseNum(m.a[fd.k]) != null)).map(fd => {
+      const vals = ms.map(m => parseNum(m.a[fd.k])); const lv = parseNum(last.a[fd.k]), fv = vals.find(v => v != null);
+      return `<div class="list-i" style="padding:7px 0"><div class="grow small">${esc(fd.l.replace(/\s*\(.*\)/, ''))}</div>${spark(vals, 70, 22)}<div style="min-width:74px;text-align:right"><b>${lv != null ? fmtNum(lv) : '–'}</b>${fd.k === 'physique' && PHYSIQUE[lv] ? `<br><span class="tiny muted">${PHYSIQUE[lv]}</span>` : ''} <span class="tiny muted">${fd.u || ''}</span><br>${ms.length > 1 && lv != null && fv != null ? deltaHtml(fd, lv - fv) : ''}</div></div>`;
     }).join('');
-    h += `<div class="sec">📏 Pomiary ${P.ms.length > 1 ? `<span style="text-transform:none;font-weight:500">(${fmtDate(first.date)} → ${fmtDate(last.date)})</span>` : ''}</div><div class="card">${rows || '<div class="small muted">Pusty pomiar</div>'}</div>`;
-  }
+    return `<div class="sec">${title} ${ms.length > 1 ? `<span style="text-transform:none;font-weight:500">(${fmtDate(first.date)} → ${fmtDate(last.date)})</span>` : `<span style="text-transform:none;font-weight:500">(${fmtDate(last.date)})</span>`}</div><div class="card">${rows || '<div class="small muted">Pusty pomiar</div>'}</div>`;
+  };
+  h += mtab(P.ob, 'obwody', '📏 Obwody') + mtab(P.ta, 'tanita', '⚖️ Tanita');
   // trening
   const fr = P.fr;
   h += `<div class="sec">🏋️ Trening</div><div class="row" style="margin-bottom:10px"><div class="stat"><b>${fr.w4}</b><span class="tiny muted">4 tyg.</span></div><div class="stat"><b>${fr.w12}</b><span class="tiny muted">12 tyg.</span></div><div class="stat"><b>${fr.all}</b><span class="tiny muted">łącznie</span></div></div>
@@ -342,7 +412,7 @@ const TANITA_NAMES = [ // eksporty z nagłówkami słownymi (Tanita Pro / GMON /
   [/fat mass|masa t[łl]uszcz|t[łl]uszcz.*kg/i, 'fatKg'], [/fat ?%|body fat|fat percent|tkank\w* t[łl]uszcz|t[łl]uszcz/i, 'fatPct'],
   [/muscle|mi[ęe][śs]/i, 'muscle'], [/height|wzrost/i, 'height'], [/weight|masa cia[łl]a|^waga|^masa$/i, 'weight']];
 function tanitaHeader(hd) { hd = String(hd || '').trim(); if (TANITA_CODES[hd]) return TANITA_CODES[hd];
-  const own = FORMS.pomiary.sections.flatMap(x => x.f).find(fd => fold(fd.l) === fold(hd.replace(/\s*\((kg|cm|%|kcal|lat|°)\)\s*$/, ''))); if (own) return own.k;
+  const own = ALL_MEAS_FIELDS.find(fd => fold(fd.l) === fold(hd.replace(/\s*\((kg|cm|%|kcal|lat|°)\)\s*$/, ''))); if (own) return own.k;
   let seg = hd.match(/(mi[ęe][śs]|muscle|t[łl]uszcz|fat).*?(prawa|prawe|lewa|lewe|right|left|korpus|tu[łl][óo]w|trunk)\s*(r[ęe]k|rami|arm|nog|leg)?/i);
   const seg2 = !seg && hd.match(/(prawa|prawe|lewa|lewe|right|left|korpus|tu[łl][óo]w|trunk)\s*(r[ęe]k|rami|arm|nog|leg)?.*?(mi[ęe][śs]|muscle|t[łl]uszcz|fat)/i);
   if (seg2) seg = [0, seg2[3], seg2[1], seg2[2]];
@@ -435,7 +505,7 @@ async function readXlsx(buf) {
   }
   return out.join('\n');
 }
-function tanitaImport(c, member, target) { // target: istniejący formularz pomiarów do uzupełnienia (opcjonalnie)
+function tanitaImport(c, member, target, after) { // target: istniejący formularz pomiarów do uzupełnienia (opcjonalnie)
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.csv,.txt,.tsv,.xlsx,text/*,*/*';
   inp.onchange = async () => {
     const files = [...inp.files]; let recs = [];
@@ -457,15 +527,15 @@ function tanitaImport(c, member, target) { // target: istniejący formularz pomi
       m.querySelector('[data-y]').onclick = () => {
         if (!pick.size) return toast('Zaznacz pomiar');
         close(); const chosen = [...pick].map(i => recs[i]);
-        if (target) { Object.assign(target.a, chosen[0].a); if (chosen[0].date) target.date = chosen[0].date; target.src = 'tanita'; save(true); toast('Wpisano wyniki z Tanity'); return renderForm(c, target.id); }
+        if (target) { Object.assign(target.a, chosen[0].a); target.src = 'tanita'; save(true); toast('Wpisano wyniki z Tanity'); return after ? after() : renderForm(c, target.id); }
         let n = 0;
         for (const r of chosen) {
-          const same = (c.forms || []).find(f => f.type === 'pomiary' && f.date === r.date && (f.member || null) === (member || null) && (f.src === 'tanita' ? f.a.weight === r.a.weight : f.a.weight == null || f.a.weight === ''));
+          const same = (c.forms || []).find(f => f.type === 'tanita' && f.date === r.date && (f.member || null) === (member || null) && (f.src === 'tanita' ? f.a.weight === r.a.weight : formEmpty(f)));
           if (same) { Object.assign(same.a, r.a); same.src = 'tanita'; }
-          else (c.forms = c.forms || []).push({ id: nid(), type: 'pomiary', date: r.date || new Date().toISOString().slice(0, 10), member: member || null, src: 'tanita', a: { ...r.a } });
+          else (c.forms = c.forms || []).push({ id: nid(), type: 'tanita', date: r.date || new Date().toISOString().slice(0, 10), member: member || null, src: 'tanita', a: { ...r.a } });
           n++;
         }
-        save(true); toast(`Wczytano ${n} ${n === 1 ? 'pomiar' : 'pomiary'} – dopisz obwody`); renderClient(c);
+        save(true); toast(`Wczytano ${n} ${n === 1 ? 'pomiar' : 'pomiary'} z Tanity`); renderClient(c);
       };
     });
   };
@@ -477,7 +547,7 @@ function measureEvery() { return (DB && DB.measureEvery) || 60; }
 function measureDue(c) { // [{member, last, due, days}] – days < 0 = po terminie
   const who = (c.members || []).length ? c.members : [null], out = [];
   for (const m of who) {
-    const last = formsOf(c, 'pomiary', m).filter(f => !m || f.member === m)[0];
+    const last = formsOf(c, 'pomiary', m).filter(f => (!m || f.member === m) && !formEmpty(f))[0];
     const hasAn = formsOf(c, 'ankieta', m).length || formsOf(c, 'ocena', m).length;
     if (!last && !hasAn) continue;
     const base = last ? last.date : null;

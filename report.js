@@ -166,10 +166,10 @@ const Report = (() => {
     g.fillStyle = C.muted; g.font = F(500, 26); g.fillText(spec.subtitle || '', M + 30, y + 86); y += 130;
     const LW = 420, VX = M + LW + 20, VW = W - M - VX;
     for (const sec of spec.sections) {
-      if (sec.h) { need(90); y += 14; g.fillStyle = C.accent; g.font = F(800, 28); g.fillText(sec.h.toUpperCase(), M, y + 28); y += 44; g.fillStyle = C.line; g.fillRect(M, y, W - 2 * M, 2); y += 14; }
+      if (sec.h) { need(150); y += 14; g.fillStyle = C.accent; g.font = F(800, 28); g.fillText(sec.h.toUpperCase(), M, y + 28); y += 44; g.fillStyle = C.line; g.fillRect(M, y, W - 2 * M, 2); y += 14; }
       if (sec.note) { g.font = F(400, 22); const ls = wrap(g, sec.note, W - 2 * M); need(ls.length * 30 + 6); g.fillStyle = C.muted; ls.forEach(l => { g.fillText(l, M, y + 22); y += 30; }); y += 6; }
       for (const [l, v, flag] of (sec.rows || [])) {
-        g.font = F(500, 24); const ll = wrap(g, l, LW); g.font = F(700, 25); const vl = wrap(g, v || '–', VW);
+        g.font = F(500, 24); const ll = wrap(g, l, LW); g.font = F(700, 25); const vl = String(v || '–').split('\n').flatMap(t => wrap(g, t, VW));
         const hh = Math.max(ll.length, vl.length) * 33 + 14; need(hh);
         if (flag) { g.fillStyle = flag === 'ok' ? '#ecfdf5' : '#fff7ed'; roundRect(g, M - 10, y - 2, W - 2 * M + 20, hh - 4, 10); g.fill(); }
         g.fillStyle = C.muted; g.font = F(500, 24); ll.forEach((t, i) => g.fillText(t, M, y + 26 + i * 33));
@@ -190,28 +190,41 @@ const Report = (() => {
   }
   const slug = t => String(t || '').toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9ąćęłńóśźż\-]/gi, '');
   const plainDate = d => d ? new Date(d).toLocaleDateString('pl-PL', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+  function cellFor(c, f, fd, prev) { // tekst i oznaczenie jednego pola jednej osoby
+    const a = f.a; let v = fieldValueText(fd, a), flag = null;
+    if (fd.type === 'test' && a[fd.k]) flag = a[fd.k] === fd.opts[0] ? 'ok' : 'warn';
+    if (fd.type === 'yn' && a[fd.k] === 'Tak' && fd.flag) flag = 'warn';
+    if (prev && v && parseNum(prev.a[fd.k]) != null && parseNum(a[fd.k]) != null) { const d = parseNum(a[fd.k]) - parseNum(prev.a[fd.k]); v += `   (${d > 0 ? '+' : d < 0 ? '−' : '±'}${fmtNum(Math.abs(+d.toFixed(2)))} vs ${new Date(prev.date).toLocaleDateString('pl-PL')})`; }
+    return { v, flag };
+  }
   function formSpec(c, f) {
-    const S = FORMS[f.type], a = f.a, who = f.member || a.name || c.name;
-    const prev = f.type === 'pomiary' ? formsOf(c, 'pomiary', f.member).filter(x => x.id !== f.id && (x.date || '') < (f.date || '')).sort((x, y) => (y.date || '').localeCompare(x.date || ''))[0] : null;
+    const G = groupOf(c, f), S = FORMS[f.type], multi = G.length > 1;
+    const who = multi ? G.map(g => g.member).join(' + ') : f.member || f.a.name || c.name;
+    const prevs = G.map(g => S.meas ? prevOf(c, g) : null);
     const sections = S.sections.map(sec => {
       const rows = [];
       for (const fd of sec.f) {
-        let v = fieldValueText(fd, a), flag = null;
-        if (fd.type === 'test' && a[fd.k]) flag = a[fd.k] === fd.opts[0] ? 'ok' : 'warn';
-        if (fd.type === 'yn' && a[fd.k] === 'Tak' && fd.flag) flag = 'warn';
-        if (prev && v && prev.a[fd.k] != null && prev.a[fd.k] !== '') { const d = parseNum(a[fd.k]) - parseNum(prev.a[fd.k]); if (!isNaN(d)) v += `   (${d > 0 ? '+' : d < 0 ? '−' : '±'}${fmtNum(Math.abs(d))} vs ${new Date(prev.date).toLocaleDateString('pl-PL')})`; }
-        if (!v && (fd.type === 'area' || f.type === 'pomiary')) continue;
-        if (fd.type === 'area' && fd.small) { if (v) rows.push(['Uwagi', v]); continue; }
-        rows.push([fd.l, v, flag]);
+        const shared = multi && S.share && !fd.personal && (G[0].shared || {})[fd.k];
+        const cells = (shared ? [G[0]] : G).map((g, i) => ({ m: g.member, ...cellFor(c, g, fd, prevs[i]) }));
+        const filled = cells.filter(x => x.v);
+        if (!filled.length && (fd.type === 'area' || S.meas)) continue;
+        const v = !multi ? cells[0].v : shared ? (cells[0].v ? cells[0].v + '   (wspólne)' : '') : filled.map(x => `${x.m}: ${x.v}`).join('\n');
+        const flag = cells.some(x => x.flag === 'warn') ? 'warn' : cells.some(x => x.flag === 'ok') ? 'ok' : null;
+        rows.push([fd.type === 'area' && fd.small ? 'Uwagi' : fd.l, v, flag]);
       }
       return { h: sec.t, note: sec.obs, rows };
     }).filter(s => s.rows.length);
-    if (f.type === 'ocena') { const fi = assessFindings(f); sections.unshift({ h: 'Do pracy', list: fi.length ? fi : ['Wszystkie testy prawidłowe'], listColor: fi.length ? C.warn : C.ink }); }
-    if (f.type === 'pomiary') { const all = formsOf(c, 'pomiary', f.member).slice().reverse(), first = all[0];
-      if (prev) sections.unshift({ h: `Zmiany od ${new Date(prev.date).toLocaleDateString('pl-PL')}`, list: changeSummary(prev, f) });
-      if (first && first !== prev && first.id !== f.id) sections.splice(1, 0, { h: `Od początku (${new Date(first.date).toLocaleDateString('pl-PL')})`, list: changeSummary(first, f) }); }
-    if (f.type === 'ankieta') { const fl = healthFlags(f); if (fl.length) sections.push({ h: 'Uwagi zdrowotne', list: fl, listColor: C.warn }); }
-    return { title: S.title, who, subtitle: `${who} · ${plainDate(f.date)}`, sections, file: `${f.type}-${slug(who.split(/\s+/)[0])}-${f.date}` };
+    const pre = (g, t) => multi ? `${g.member}: ${t}` : t;
+    if (f.type === 'ocena') { const fi = G.flatMap(g => assessFindings(g).map(t => pre(g, t))); sections.unshift({ h: 'Do pracy', list: fi.length ? fi : ['Wszystkie testy prawidłowe'], listColor: fi.length ? C.warn : C.ink }); }
+    if (S.meas) {
+      const ch = [], st = [];
+      G.forEach((g, i) => { const prev = prevs[i]; if (prev) changeSummary(prev, g).forEach(t => ch.push(pre(g, t)));
+        const first = measureSeries(c, g.member, g.type)[0]; if (first && prev && first.id !== prev.id && first.id !== g.id) changeSummary(first, g).forEach(t => st.push(pre(g, t) + ` (od ${new Date(first.date).toLocaleDateString('pl-PL')})`)); });
+      if (st.length) sections.unshift({ h: 'Od początku współpracy', list: st });
+      if (ch.length) sections.unshift({ h: 'Zmiany od poprzedniego pomiaru', list: ch });
+    }
+    if (f.type === 'ankieta') { const fl = G.flatMap(g => healthFlags(g).map(t => pre(g, t))); if (fl.length) sections.push({ h: 'Uwagi zdrowotne', list: fl, listColor: C.warn }); }
+    return { title: S.title, who, subtitle: `${who} · ${plainDate(f.date)}`, sections, file: `${f.type}-${slug(G.map(g => (g.member || g.a.name || c.name).split(/\s+/)[0]).join('-'))}-${f.date}` };
   }
   function profileSpec(c, mem) {
     const P = profileData(c, mem), a = P.an ? P.an.a : {}, who = a.name || mem || c.name, sections = [];
@@ -219,17 +232,20 @@ const Report = (() => {
     sections.push({ h: 'Dane', rows: [['Wiek', age ? age + ' lat' : ''], ['Wzrost', a.height ? a.height + ' cm' : ''], ['Telefon', a.phone], ['E-mail', a.email], ['Główny cel', a.goals_p || (a.goals || [])[0] || a.goals_o], ['Pozostałe cele', (a.goals || []).filter(g => g !== a.goals_p).join(', ')], ['Treningi w tygodniu', a.perWeek], ['Preferowane terminy', a.days]].filter(r => r[1]) });
     if (P.flags.length) sections.push({ h: 'Zdrowie – uwagi', list: P.flags, listColor: C.warn });
     if (P.oc) sections.push({ h: `Ocena aparatu ruchu (${new Date(P.oc.date).toLocaleDateString('pl-PL')})`, list: P.finds.length ? P.finds : ['Wszystkie testy prawidłowe'], listColor: P.finds.length ? C.warn : C.ink, text: P.oc.a.sum || '' });
-    if (P.ms.length) {
-      const ms = P.ms.length > 5 ? [P.ms[0], ...P.ms.slice(-4)] : P.ms;
-      const keys = MEASURE_KEYS.filter(fd => ms.some(m => m.a[fd.k] != null && m.a[fd.k] !== ''));
+    const mtable = (all, type, h) => {
+      if (!all.length) return;
+      const ms = all.length > 5 ? [all[0], ...all.slice(-4)] : all;
+      const keys = measKeys(type).filter(fd => ms.some(m => parseNum(m.a[fd.k]) != null));
       const head = ['', ...ms.map(m => new Date(m.date).toLocaleDateString('pl-PL', { day: 'numeric', month: 'numeric', year: '2-digit' })), ...(ms.length > 1 ? ['Zmiana'] : [])];
       const rows = keys.map(fd => { const vs = ms.map(m => parseNum(m.a[fd.k])); const fv = vs.find(v => v != null), lv = vs[vs.length - 1];
         const d = fv != null && lv != null ? lv - fv : null;
-        return [fd.l.replace(/\s*\(.*\)/, '') + (fd.u ? ` (${fd.u})` : ''), ...vs.map(v => v == null ? '–' : fmtNum(v)), ...(ms.length > 1 ? [d == null ? '' : (d > 0 ? '+' : d < 0 ? '−' : '±') + fmtNum(Math.abs(d))] : [])]; });
+        return [fd.l.replace(/\s*\(.*\)/, '') + (fd.u ? ` (${fd.u})` : ''), ...vs.map(v => v == null ? '–' : fmtNum(v)), ...(ms.length > 1 ? [d == null ? '' : (d > 0 ? '+' : d < 0 ? '−' : '±') + fmtNum(Math.abs(+d.toFixed(2)))] : [])]; });
       if (ms.length === 1) head.push(''), rows.forEach(r => r.push(''));
-      sections.push({ h: 'Pomiary', table: { head, rows } });
-      if (P.ms.length > 1) sections.push({ h: 'Co się zmieniło', list: changeSummary(P.ms[0], P.ms[P.ms.length - 1]) });
-    }
+      sections.push({ h, table: { head, rows } });
+      if (all.length > 1) sections.push({ list: changeSummary(all[0], all[all.length - 1]) });
+    };
+    mtable(P.ob, 'obwody', 'Obwody');
+    mtable(P.ta, 'tanita', 'Tanita – skład ciała');
     const fr = P.fr;
     sections.push({ h: 'Trening', rows: [['Treningi – ostatnie 4 tygodnie', String(fr.w4)], ['Treningi – ostatnie 12 tygodni', String(fr.w12)], ['Wszystkie zapisane treningi', String(fr.all)], ...(fr.last ? [['Ostatni trening', plainDate(fr.last)]] : [])] });
     if (P.str.length) sections.push({ h: 'Postęp siłowy (najlepszy ciężar)', table: { head: ['Ćwiczenie', 'Start', 'Rekord', 'Ostatnio'], rows: P.str.map(x => [x.name.length > 26 ? x.name.slice(0, 25) + '…' : x.name, fmtNum(x.first) + ' kg', fmtNum(x.max) + ' kg', fmtNum(x.last) + ' kg']) } });

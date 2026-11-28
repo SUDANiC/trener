@@ -1,4 +1,4 @@
-const CACHE = 'trener-v13';
+const CACHE = 'trener-v14';
 const FILES = ['./', './index.html', './app.js', './forms.js', './drive.js', './exlib.js', './report.js', './exdb-pl.json', './repdb-pl.json', './name-map.json', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && !k.startsWith('trener-img') && !k.startsWith('trener-repdb') && !k.startsWith('trener-exdb')).map(k => caches.delete(k))))); self.clients.claim(); });
