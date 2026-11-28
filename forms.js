@@ -126,6 +126,13 @@ const FORMS = {
         { k: 'metaAge', l: 'Wiek metaboliczny', type: 'num', u: 'lat', down: 1 },
         { k: 'bmi', l: 'BMI', type: 'num', u: '' },
         { k: 'physique', l: 'Ocena budowy ciała (1–9)', type: 'num', u: '' }] },
+      { t: 'Tanita – analiza segmentalna', onlyIf: 1, f: [
+        { k: 'segFatRA', l: 'Tłuszcz – prawa ręka', type: 'num', u: '%', down: 1 }, { k: 'segFatLA', l: 'Tłuszcz – lewa ręka', type: 'num', u: '%', down: 1 },
+        { k: 'segFatRL', l: 'Tłuszcz – prawa noga', type: 'num', u: '%', down: 1 }, { k: 'segFatLL', l: 'Tłuszcz – lewa noga', type: 'num', u: '%', down: 1 },
+        { k: 'segFatT', l: 'Tłuszcz – tułów', type: 'num', u: '%', down: 1 },
+        { k: 'segMusRA', l: 'Mięśnie – prawa ręka', type: 'num', u: 'kg', up: 1 }, { k: 'segMusLA', l: 'Mięśnie – lewa ręka', type: 'num', u: 'kg', up: 1 },
+        { k: 'segMusRL', l: 'Mięśnie – prawa noga', type: 'num', u: 'kg', up: 1 }, { k: 'segMusLL', l: 'Mięśnie – lewa noga', type: 'num', u: 'kg', up: 1 },
+        { k: 'segMusT', l: 'Mięśnie – tułów', type: 'num', u: 'kg', up: 1 }] },
       { t: 'Uwagi', f: [{ k: 'note', l: 'Warunki pomiaru, samopoczucie, cykl itp.', type: 'area' }] },
     ],
   },
@@ -152,7 +159,7 @@ function fieldValueText(fd, a) {
   if (fd.type === 'yn') return v ? (v === 'Tak' && a[fd.k + '_d'] ? `Tak – ${a[fd.k + '_d']}` : v) : '';
   if (fd.type === 'lr') return (a[fd.k + '_p'] || a[fd.k + '_l']) ? `P: ${a[fd.k + '_p'] || '–'} · L: ${a[fd.k + '_l'] || '–'}` : '';
   if (fd.type === 'scale') return v ? `${v}/${fd.max}` : '';
-  if (fd.type === 'num' && v != null && v !== '') return `${fmtNum(v)}${fd.u ? ' ' + fd.u : ''}`;
+  if (fd.type === 'num' && v != null && v !== '') return `${parseNum(v) != null ? fmtNum(parseNum(v)) : v}${fd.u ? ' ' + fd.u : ''}`;
   return v == null ? '' : String(v);
 }
 // uwagi zdrowotne i wnioski z oceny
@@ -193,14 +200,16 @@ function renderForm(c, fid) {
       ${fd.other ? `<input class="inp" data-f="${fd.k}_o" placeholder="${esc(fd.other)} (jaki?)" value="${esc(a[fd.k + '_o'] || '')}" style="margin-top:4px">` : ''}</div>`; }
     if (fd.type === 'lr') return `<div class="field">${lab}<div class="row"><input class="inp" inputmode="decimal" data-f="${fd.k}_p" placeholder="Prawa" value="${esc(a[fd.k + '_p'] || '')}"><input class="inp" inputmode="decimal" data-f="${fd.k}_l" placeholder="Lewa" value="${esc(a[fd.k + '_l'] || '')}"></div></div>`;
     const t = fd.type === 'num' ? 'inputmode="decimal"' : fd.type === 'date' ? 'type="date"' : fd.type === 'tel' ? 'type="tel"' : fd.type === 'email' ? 'type="email"' : '';
-    const pv = prevM && prevM.a[fd.k] != null && prevM.a[fd.k] !== '' ? `<em class="tiny muted"> · poprzednio ${fmtNum(prevM.a[fd.k])}${fd.u ? ' ' + fd.u : ''}</em>` : '';
-    return `<label class="field"><span>${esc(fd.l)}${fd.u ? ` (${fd.u})` : ''}${fd.extra ? ' <span class="chip" style="height:18px;font-size:10px">dodatkowo</span>' : ''}${pv}</span><input class="inp" ${t} data-f="${fd.k}" value="${esc(v ?? '')}" placeholder="${esc(fd.ph || '')}"></label>`;
+    const pv = prevM && parseNum(prevM.a[fd.k]) != null ? `<em class="tiny muted"> · poprzednio ${fmtNum(parseNum(prevM.a[fd.k]))}${fd.u ? ' ' + fd.u : ''}</em>` : '';
+    return `<label class="field"><span>${esc(fd.l)}${fd.u ? ` (${fd.u})` : ''}${fd.extra ? ' <span class="chip" style="height:18px;font-size:10px">dodatkowo</span>' : ''}${pv}</span><input class="inp" ${t} data-f="${fd.k}" value="${esc(typeof v === 'number' ? fmtNum(v) : v ?? '')}" placeholder="${esc(fd.ph || '')}"></label>`;
   };
   $app.innerHTML = `${topBar(S.icon + ' ' + S.title, { back: 1, right: `<button class="ib" id="fm">⋯</button>` })}<main>
   <div class="row" style="margin-bottom:12px"><label class="field grow" style="margin:0"><span>Data</span><input class="inp" type="date" id="fdate" value="${esc(f.date || '')}"></label>
   ${(c.members || []).length ? `<label class="field grow" style="margin:0"><span>Osoba</span><select class="inp" id="fmem"><option value="">—</option>${c.members.map(m => `<option ${f.member === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>` : ''}</div>
   <div class="small muted" style="margin-bottom:6px">${esc(c.name)} · zapisuje się automatycznie</div>
-  ${S.sections.map(sec => `<div class="sec">${esc(sec.t)}</div>${sec.obs ? `<div class="tiny muted" style="margin:-4px 2px 8px">${esc(sec.obs)}</div>` : ''}<div class="card">${sec.f.map(fld).join('')}</div>`).join('')}
+  ${prevM ? (() => { const cs = changeSummary(prevM, f); return cs.length ? `<div class="card"><b>📊 Zmiany od ${fmtDate(prevM.date)}</b>${cs.map(x => `<div class="small" style="margin-top:4px">• ${esc(x)}</div>`).join('')}</div>` : ''; })() : ''}
+  ${f.type === 'pomiary' ? `<button class="btn w" id="ftan" style="margin-bottom:6px">📥 Wczytaj wyniki z pliku Tanity</button>${f.src === 'tanita' ? '<div class="tiny muted" style="margin-bottom:6px">✓ Skład ciała wczytany z Tanity – dopisz obwody.</div>' : ''}` : ''}
+  ${S.sections.filter(sec => !sec.onlyIf || sec.f.some(fd => a[fd.k] != null && a[fd.k] !== '')).map(sec => `<div class="sec">${esc(sec.t)}</div>${sec.obs ? `<div class="tiny muted" style="margin:-4px 2px 8px">${esc(sec.obs)}</div>` : ''}<div class="card">${sec.f.map(fld).join('')}</div>`).join('')}
   ${f.type === 'pomiary' && a.weight && (a.height || formsOf(c, 'ankieta', f.member)[0]) ? (() => { const h = parseFloat(a.height || (formsOf(c, 'ankieta', f.member)[0] || { a: {} }).a.height); return h ? `<div class="small muted" style="margin-bottom:10px">BMI z wagi i wzrostu: <b>${(parseFloat(a.weight) / Math.pow(h / 100, 2)).toFixed(1)}</b></div>` : ''; })() : ''}
   <div class="row"><button class="btn grow" id="fpdf">📄 PDF</button><button class="btn p grow" id="fok">✓ Gotowe</button></div></main>`;
   const rerender = () => { const y = scrollY; renderForm(c, fid); scrollTo(0, y); };
@@ -212,6 +221,7 @@ function renderForm(c, fid) {
   const fm = document.getElementById('fmem'); if (fm) fm.onchange = () => { f.member = fm.value || null; save(); };
   document.getElementById('fok').onclick = () => { save(true); location.replace('#/c/' + c.id); };
   document.getElementById('fpdf').onclick = () => Report.formPdf(c, f);
+  const ft = document.getElementById('ftan'); if (ft) ft.onclick = () => tanitaImport(c, f.member, f);
   document.getElementById('fm').onclick = () => menu([
     { label: 'Zapisz / wyślij PDF', icon: '📄', fn: () => Report.formPdf(c, f) },
     { label: 'Usuń', icon: '🗑️', danger: 1, fn: () => confirmBox(`Usunąć: ${S.title.toLowerCase()} z ${f.date}?`, () => { c.forms = c.forms.filter(x => x !== f); save(true); location.replace('#/c/' + c.id); }) }]);
@@ -270,7 +280,9 @@ function clientProfile(c) {
   let h = '';
   if (mem) h += `<div class="chips" style="margin-bottom:10px">${c.members.map(m => `<button class="opt ${m === mem ? 'on' : ''}" data-pm="${esc(m)}">${esc(m)}</button>`).join('')}</div>`;
   h += `<div class="row" style="gap:8px;margin-bottom:12px;flex-wrap:wrap">
-    <button class="btn sm grow" data-nf="ankieta">📝 Ankieta</button><button class="btn sm grow" data-nf="ocena">🧍 Ocena ruchu</button><button class="btn sm grow" data-nf="pomiary">📏 Pomiary</button></div>`;
+    <button class="btn sm grow" data-nf="ankieta">📝 Ankieta</button><button class="btn sm grow" data-nf="ocena">🧍 Ocena ruchu</button><button class="btn sm grow" data-nf="pomiary">📏 Pomiary</button><button class="btn sm grow" id="ptan">📥 Plik Tanity</button></div>`;
+  const due = measureDue(c).find(d => (d.member || null) === (mem || null));
+  if (due && due.due) h += `<div class="small ${due.days <= 7 ? 'hl' : 'muted'}" style="margin:-4px 2px 10px">📅 Następny pomiar: ${dueText(due)}</div>`;
   // karta osobowa
   h += `<div class="card"><div style="font-weight:800;font-size:17px">${esc(a.name || mem || c.name)}</div>
     <div class="small muted">${[age ? age + ' lat' : '', a.height ? a.height + ' cm' : '', a.work ? 'praca ' + a.work.toLowerCase() : '', a.perWeek ? a.perWeek + '× / tydz.' : ''].filter(Boolean).join(' · ') || 'Brak ankiety – wypełnij, aby uzupełnić profil'}</div>
@@ -306,4 +318,135 @@ function bindProfile(c) {
   $app.querySelectorAll('[data-of]').forEach(b => b.onclick = e => { if (e.target.closest('[data-fp]')) return; go(`#/c/${c.id}/f/${b.dataset.of}`); });
   $app.querySelectorAll('[data-fp]').forEach(b => b.onclick = () => Report.formPdf(c, c.forms.find(f => f.id === b.dataset.fp)));
   document.getElementById('profpdf').onclick = () => Report.profilePdf(c, mem);
+  document.getElementById('ptan').onclick = () => tanitaImport(c, mem);
+}
+
+// ---------------------------------------------------------- Tanita: wczytywanie pliku CSV (karta SD / eksport z programu)
+const TANITA_CODES = { Wk: 'weight', FW: 'fatPct', fW: 'fatKg', mW: 'muscle', MW: 'ffm', ww: 'water', bW: 'bone', IF: 'visceral', rB: 'bmr', rA: 'metaAge', MI: 'bmi', Hm: 'height',
+  FR: 'segFatRL', FL: 'segFatLL', Fr: 'segFatRA', Fl: 'segFatLA', FT: 'segFatT', mR: 'segMusRL', mL: 'segMusLL', mr: 'segMusRA', ml: 'segMusLA', mT: 'segMusT' };
+const TANITA_NAMES = [ // eksporty z nagłówkami słownymi (GMON, Excel, PL/EN)
+  [/(^|\b)(body ?)?weight|masa cia[łl]a|^waga/i, 'weight'], [/fat ?%|body fat|fat percent|tkank\w* t[łl]uszcz|t[łl]uszcz.*%/i, 'fatPct'], [/fat mass|masa t[łl]uszcz/i, 'fatKg'],
+  [/muscle mass|masa mi[ęe][śs]/i, 'muscle'], [/ffm|fat free|beztłuszcz|beztluszcz/i, 'ffm'], [/water ?%|tbw ?%|woda|body water/i, 'water'], [/bone|kost/i, 'bone'],
+  [/visceral|trzewn/i, 'visceral'], [/bmr|metabolic rate|przemian/i, 'bmr'], [/metabolic age|wiek metab/i, 'metaAge'], [/^bmi\b/i, 'bmi'], [/height|wzrost/i, 'height'], [/physique|budow/i, 'physique']];
+function splitCsvLine(line, dl) {
+  dl = dl || (line.includes(';') ? ';' : line.includes('\t') ? '\t' : ',');
+  const out = []; let cur = '', q = false;
+  for (const ch of line) { if (ch === '"') q = !q; else if (ch === dl && !q) { out.push(cur.trim()); cur = ''; } else cur += ch; }
+  out.push(cur.trim()); return out;
+}
+function tanitaDate(s) {
+  s = String(s || '').replace(/"/g, '').trim(); let m;
+  if ((m = s.match(/^(\d{4})[\/.\-](\d{1,2})[\/.\-](\d{1,2})/))) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  if ((m = s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})/))) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  return null;
+}
+function parseTanita(text, fileName) {
+  const lines = text.replace(/^﻿/, '').split(/\r?\n/).map(l => l.trim()).filter(Boolean), recs = [];
+  const fileDate = (String(fileName || '').match(/(20\d{2})(\d{2})(\d{2})/) || []).slice(1).join('-') || null;
+  const num = v => { const n = parseFloat(String(v).replace(/"/g, '').replace(',', '.')); return isNaN(n) ? null : n; };
+  // 1) format „kod, wartość, kod, wartość…” (karta SD / RS-232)
+  for (const l of lines) {
+    const t = splitCsvLine(l.replace(/^\{/, '').replace(/\}$/, ''), ',');
+    const iWk = t.indexOf('Wk'); if (iWk < 0 || t.indexOf('FW') < 0) continue;
+    const r = { a: {}, raw: {} };
+    for (let i = 0; i < t.length - 1;) { const k = t[i]; if (/^[A-Za-z~][A-Za-z0-9]?$/.test(k)) { r.raw[k] = t[i + 1]; if (TANITA_CODES[k]) { const v = num(t[i + 1]); if (v != null) r.a[TANITA_CODES[k]] = v; } i += 2; } else i++; }
+    r.date = tanitaDate(r.raw.Da || r.raw.DT) || fileDate; r.time = (r.raw.TI || r.raw.Ti || '').replace(/"/g, '');
+    r.id = (r.raw.ID || r.raw.SN || '').replace(/"/g, '').replace(/^0+/, ''); r.model = (r.raw.MO || '').replace(/"/g, '');
+    if (r.raw.GE) r.sex = r.raw.GE === '2' ? 'K' : 'M'; if (r.raw.AG) r.age = num(r.raw.AG);
+    recs.push(r);
+  }
+  if (recs.length) return recs;
+  // 2) tabela z nagłówkiem (kody lub nazwy kolumn)
+  for (let h = 0; h < Math.min(lines.length, 5); h++) {
+    const dl = lines[h].includes(';') ? ';' : lines[h].includes('\t') ? '\t' : ',';
+    const head = splitCsvLine(lines[h], dl); const map = head.map(hd => TANITA_CODES[hd] || (TANITA_NAMES.find(([re]) => re.test(hd)) || [])[1] || null);
+    if (!map.includes('weight') || map.filter(Boolean).length < 3) continue;
+    const di = head.findIndex(hd => /^(da|date|data|dt)\b/i.test(hd)), ti = head.findIndex(hd => /^(ti|time|godz)/i.test(hd)), ii = head.findIndex(hd => /^(id|name|imi)/i.test(hd));
+    for (const l of lines.slice(h + 1)) {
+      const t = splitCsvLine(l, dl), r = { a: {} };
+      map.forEach((k, i) => { if (k && !(k in r.a)) { const v = num(t[i]); if (v != null) r.a[k] = v; } });
+      if (r.a.weight == null) continue;
+      r.date = (di >= 0 && tanitaDate(t[di])) || fileDate; r.time = ti >= 0 ? t[ti] : ''; r.id = ii >= 0 ? t[ii] : '';
+      recs.push(r);
+    }
+    if (recs.length) return recs;
+  }
+  return recs;
+}
+function tanitaImport(c, member, target) { // target: istniejący formularz pomiarów do uzupełnienia (opcjonalnie)
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.csv,.txt,.tsv,text/*,*/*';
+  inp.onchange = async () => {
+    const files = [...inp.files]; let recs = [];
+    for (const f of files) { const buf = await f.arrayBuffer(); let txt = new TextDecoder('utf-8').decode(buf); if (txt.includes('�')) txt = new TextDecoder('windows-1250').decode(buf); recs = recs.concat(parseTanita(txt, f.name)); }
+    if (!recs.length) return modal(`<h3>Nie rozpoznano wyników</h3><p class="small muted">Wybierz plik CSV z karty SD wagi (folder TANITA) albo eksport z programu Tanity (CSV). Jeśli masz tylko PDF lub zdjęcie wydruku – wyślij go mi, a przepiszę wyniki.</p><button class="btn p w" data-x>OK</button>`, (m, close) => m.querySelector('[data-x]').onclick = close);
+    recs.sort((x, y) => ((y.date || '') + y.time).localeCompare((x.date || '') + x.time));
+    const ids = [...new Set(recs.map(r => r.id).filter(Boolean))];
+    const line = r => [r.a.weight != null ? fmtNum(r.a.weight) + ' kg' : '', r.a.fatPct != null ? fmtNum(r.a.fatPct) + '% tł.' : '', r.a.muscle != null ? fmtNum(r.a.muscle) + ' kg mięśni' : ''].filter(Boolean).join(' · ');
+    const pick = new Set(target ? [0] : recs.length === 1 ? [0] : []);
+    modal(`<h3>📥 Wyniki z Tanity (${recs.length})</h3><div class="tiny muted" style="margin-bottom:8px">${target ? 'Wybierz jeden pomiar do wpisania.' : 'Zaznacz pomiary należące do: <b>' + esc(member || c.name) + '</b>. Każdy zapisze się jako osobny pomiar.'}${ids.length > 1 ? ' W pliku jest kilka osób – sprawdź numer ID.' : ''}</div>
+      <div style="max-height:52vh;overflow:auto">${recs.map((r, i) => `<button class="opt w ${pick.has(i) ? 'on' : ''}" data-ti="${i}" style="width:100%;margin-bottom:6px"><b>${r.date ? fmtDate(r.date) : 'brak daty'}${r.time ? ' ' + esc(r.time) : ''}</b>${r.id ? ` <span class="tiny muted">ID ${esc(r.id)}</span>` : ''}${r.age ? ` <span class="tiny muted">${r.sex || ''} ${r.age} l.</span>` : ''}<br><span class="small">${line(r)}</span></button>`).join('')}</div>
+      <div class="row" style="margin-top:10px"><button class="btn grow" data-x>Anuluj</button><button class="btn p grow" data-y>Wczytaj</button></div>`, (m, close) => {
+      m.querySelectorAll('[data-ti]').forEach(b => b.onclick = () => { const i = +b.dataset.ti; if (target) { pick.clear(); m.querySelectorAll('[data-ti]').forEach(x => x.classList.remove('on')); } pick.has(i) ? pick.delete(i) : pick.add(i); b.classList.toggle('on', pick.has(i)); });
+      m.querySelector('[data-x]').onclick = close;
+      m.querySelector('[data-y]').onclick = () => {
+        if (!pick.size) return toast('Zaznacz pomiar');
+        close(); const chosen = [...pick].map(i => recs[i]);
+        if (target) { Object.assign(target.a, chosen[0].a); if (chosen[0].date) target.date = chosen[0].date; target.src = 'tanita'; save(true); toast('Wpisano wyniki z Tanity'); return renderForm(c, target.id); }
+        let n = 0;
+        for (const r of chosen) {
+          const same = (c.forms || []).find(f => f.type === 'pomiary' && f.date === r.date && (f.member || null) === (member || null) && (f.src === 'tanita' ? f.a.weight === r.a.weight : f.a.weight == null || f.a.weight === ''));
+          if (same) { Object.assign(same.a, r.a); same.src = 'tanita'; }
+          else (c.forms = c.forms || []).push({ id: nid(), type: 'pomiary', date: r.date || new Date().toISOString().slice(0, 10), member: member || null, src: 'tanita', a: { ...r.a } });
+          n++;
+        }
+        save(true); toast(`Wczytano ${n} ${n === 1 ? 'pomiar' : 'pomiary'} – dopisz obwody`); renderClient(c);
+      };
+    });
+  };
+  inp.click();
+}
+
+// ---------------------------------------------------------- przypomnienia o pomiarach
+function measureEvery() { return (DB && DB.measureEvery) || 60; }
+function measureDue(c) { // [{member, last, due, days}] – days < 0 = po terminie
+  const who = (c.members || []).length ? c.members : [null], out = [];
+  for (const m of who) {
+    const last = formsOf(c, 'pomiary', m).filter(f => !m || f.member === m)[0];
+    const hasAn = formsOf(c, 'ankieta', m).length || formsOf(c, 'ocena', m).length;
+    if (!last && !hasAn) continue;
+    const base = last ? last.date : null;
+    const due = base ? new Date(new Date(base).getTime() + measureEvery() * 864e5).toISOString().slice(0, 10) : null;
+    const days = due ? Math.round((new Date(due) - new Date(new Date().toISOString().slice(0, 10))) / 864e5) : -1;
+    out.push({ member: m, last: base, due, days });
+  }
+  return out;
+}
+function dueText(d) { if (!d.due) return 'brak pierwszego pomiaru'; if (d.days < 0) return `po terminie ${-d.days} dni`; if (d.days === 0) return 'dzisiaj'; return `za ${d.days} dni (${fmtDate(d.due)})`; }
+function measureReminderCard() {
+  if (!DB) return '';
+  const rows = [];
+  for (const c of DB.clients.filter(c => !c.archived)) for (const d of measureDue(c)) if (d.days <= 7) rows.push({ c, d });
+  if (!rows.length) return '';
+  rows.sort((a, b) => a.d.days - b.d.days);
+  return `<div class="card flag"><b>📏 Czas na pomiary</b><div class="tiny muted" style="margin-bottom:4px">co ${Math.round(measureEvery() / 30)} mies. od ostatniego pomiaru</div>${rows.map(({ c, d }) => `<div class="list-i" onclick="ui.tab['${c.id}']='profil';${d.member ? `(ui.pm=ui.pm||{})['${c.id}']='${esc(d.member)}';` : ''}go('#/c/${c.id}')"><div class="grow"><div>${esc(d.member || c.name)}${d.member ? ` <span class="tiny muted">(${esc(c.name)})</span>` : ''}</div><div class="tiny ${d.days < 0 ? 'hl' : 'muted'}">${dueText(d)}</div></div><span class="muted">›</span></div>`).join('')}</div>`;
+}
+
+// ---------------------------------------------------------- opis zmian między pomiarami
+function changeSummary(from, to) {
+  if (!from || !to) return [];
+  const g = (f, k) => parseNum(f.a[k]), d = k => { const x = g(from, k), y = g(to, k); return x != null && y != null ? y - x : null; };
+  const sg = v => (Math.abs(v) < 0.05 ? '±' : v > 0 ? '+' : '−') + fmtNum(Math.abs(+v.toFixed(1)));
+  const out = [], days = Math.round((new Date(to.date) - new Date(from.date)) / 864e5);
+  const w = d('weight'), fk = d('fatKg') ?? (g(to, 'weight') != null && g(to, 'fatPct') != null && g(from, 'weight') != null && g(from, 'fatPct') != null ? g(to, 'weight') * g(to, 'fatPct') / 100 - g(from, 'weight') * g(from, 'fatPct') / 100 : null);
+  const mu = d('muscle'), fp = d('fatPct');
+  if (w != null) out.push(`Masa ciała ${sg(w)} kg w ${days} dni${Math.abs(w) >= 0.1 && days >= 7 ? ` (${sg(w / days * 7)} kg/tydz.)` : ''}`);
+  if (fk != null || fp != null) out.push(`Tkanka tłuszczowa ${fp != null ? sg(fp) + ' pp' : ''}${fk != null ? `${fp != null ? ' (' : ''}${sg(fk)} kg tłuszczu${fp != null ? ')' : ''}` : ''}`);
+  if (mu != null) out.push(`Masa mięśniowa ${sg(mu)} kg`);
+  if (w != null && w < -0.3 && fk != null && fk <= w) out.push('Tłuszczu ubyło więcej niż wagi – masa beztłuszczowa wzrosła (rekompozycja)');
+  else if (w != null && w < -0.3 && fk != null) { const share = Math.max(0, Math.min(100, Math.round(fk / w * 100))); out.push(`Z utraconej masy ok. ${share}% to tłuszcz${share >= 75 ? ' – bardzo dobra jakość redukcji' : share < 50 ? ' – sporo poza tłuszczem, sprawdź białko i trening siłowy' : ''}`); }
+  if (w != null && w > 0.3 && mu != null && fk != null) out.push(mu >= fk ? 'Przyrost głównie w mięśniach' : 'Przyrost głównie w tłuszczu');
+  const v = d('visceral'); if (v) out.push(`Tłuszcz trzewny ${sg(v)} poz.`);
+  const circ = MEASURE_KEYS.filter(fd => fd.u === 'cm').map(fd => [fd, d(fd.k)]).filter(([, x]) => x != null && Math.abs(x) >= 0.5);
+  if (circ.length) out.push('Obwody: ' + circ.map(([fd, x]) => `${fd.l.replace(/\s*\(.*\)/, '').toLowerCase()} ${sg(x)} cm`).join(', '));
+  return out;
 }
