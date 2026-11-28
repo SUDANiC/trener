@@ -99,6 +99,13 @@ table.raw td.rn{position:sticky;left:0;background:var(--card2);color:var(--muted
 .spark{display:block;width:100%;height:120px}
 .doc{white-space:pre-wrap;font-size:14px;line-height:1.5}
 details summary{cursor:pointer;font-weight:700;padding:4px 0}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.opt{min-height:38px;padding:7px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card2);font-size:14px;text-align:left;line-height:1.25}
+.opt.on{background:rgba(61,139,253,.18);border-color:var(--accent);color:#fff;font-weight:600}
+.opt.on.bad{background:rgba(245,158,11,.16);border-color:var(--warn);color:var(--warn)}
+.opt.sq{width:40px;padding:0;text-align:center}
+.card.flag{border-color:rgba(245,158,11,.5);background:rgba(245,158,11,.08)}
+.field span em{font-style:normal;font-weight:500}
 .hl{color:var(--warn)}
 .stat{flex:1;background:var(--card2);border-radius:12px;padding:10px;text-align:center}
 .stat b{display:block;font-size:18px}
@@ -109,6 +116,7 @@ details summary{cursor:pointer;font-weight:700;padding:4px 0}
 <script src="exlib.js"></script>
 <script src="report.js"></script>
 <script src="drive.js"></script>
+<script src="forms.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -288,6 +288,7 @@ function render() {
     if (h[2] === 'w') return renderWorkout(c, h[3]);
     if (h[2] === 's') return renderSession(c, h[3]);
     if (h[2] === 'e') return renderExercise(c, h[3]);
+    if (h[2] === 'f') return renderForm(c, h[3]);
   }
   go('#/');
 }
@@ -441,11 +442,12 @@ function backupNag() {
 }
 
 // ------------------------------------------------------------------ podopieczny
-const CTABS = [['plany', 'Plany'], ['historia', 'Historia'], ['rozgrzewka', 'Rozgrzewka'], ['notatki', 'Notatki'], ['arkusz', 'Arkusz']];
+const CTABS = [['profil', 'Profil'], ['plany', 'Plany'], ['historia', 'Historia'], ['rozgrzewka', 'Rozgrzewka'], ['notatki', 'Notatki'], ['arkusz', 'Arkusz']];
 function renderClient(c) {
   const t = ui.tab[c.id] || 'plany';
   const a = ambCount(c);
   let body = '';
+  if (t === 'profil') body = clientProfile(c);
   if (t === 'plany') body = clientPlans(c);
   if (t === 'historia') body = clientHistory(c);
   if (t === 'rozgrzewka') body = clientWarmup(c);
@@ -525,6 +527,7 @@ function clientSheet(c) {
   <div class="sheet-wrap">${html}</div>`;
 }
 function bindClientTab(c, t) {
+  if (t === 'profil') bindProfile(c);
   if (t === 'rozgrzewka') {
     document.getElementById('aw').onclick = () => prompt2('Rozgrzewka', [{ k: 'name', label: 'Ćwiczenie' }, { k: 'dose', label: 'Dawka (np. 2×12)' }, { k: 'link', label: 'Link do filmu (opcjonalnie)' }], o => { if (o.name) { c.warmup.push(o); save(); renderClient(c); } });
     $app.querySelectorAll('[data-wi]').forEach(b => b.onclick = () => { const i = +b.dataset.wi, w = c.warmup[i];
