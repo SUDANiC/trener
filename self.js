@@ -302,7 +302,7 @@ function selfHomeCard() {
   const plan = it.plan.map(p => `<span class="chip" style="${p.ok ? `background:${SPORT[p.e.type][2]};color:#fff;border-color:transparent` : `border-color:${SPORT[p.e.type][2]}`}">${SPORT[p.e.type][1]} ${esc(p.e.title || SPORT[p.e.type][0])}${p.ok ? ' ✓' : ''}</span>`).join(' ');
   return `<div class="card" style="border-color:var(--accent)" onclick="go('#/cal')"><div class="row"><div class="grow"><b>📅 Mój trening</b><div class="tiny muted">${wi ? `${esc(wi.b.name)} · ${wi.deload ? '<span class="hl">deload</span>' : 'tydz. ' + wi.no + '/' + wi.b.work}` : 'Kalendarz, bloki i zawody'}${race ? ` · 🏁 ${esc(race.name)} za ${Math.round((new Date(race.date + 'T12:00:00') - new Date(t + 'T12:00:00')) / 864e5)} dni` : ''}</div></div><span class="muted">›</span></div>
   ${plan ? `<div style="margin-top:8px">Dziś: ${plan}</div>` : ''}${fsHome()}
-  <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn sm" onclick="event.stopPropagation();go('#/forma')">📈 Forma i tydzień</button>${c ? `<button class="btn sm" onclick="event.stopPropagation();go('#/c/${c.id}')">🏋️ Mój profil</button>` : ''}</div></div>`;
+  <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn sm" onclick="event.stopPropagation();go('#/forma')">📈 Forma i tydzień</button><button class="btn sm" onclick="event.stopPropagation();garminImportUi()">⌚ Garmin${DB.garmin && DB.garmin.to ? ' <span class="tiny muted">do ' + fmtDate(DB.garmin.to) + '</span>' : ''}</button>${c ? `<button class="btn sm" onclick="event.stopPropagation();go('#/c/${c.id}')">🏋️ Mój profil</button>` : ''}</div></div>`;
 }
 
 // ---------------------------------------------------------- forma: obciążenie (CTL/ATL/TSB), HRV, sen, siła
