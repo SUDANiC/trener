@@ -125,6 +125,12 @@ const FORMS = {
         { k: 'bmr', l: 'Przemiana materii (BMR)', type: 'num', u: 'kcal' },
         { k: 'metaAge', l: 'Wiek metaboliczny', type: 'num', u: 'lat', down: 1 },
         { k: 'bmi', l: 'BMI', type: 'num', u: '' },
+        { k: 'protein', l: 'Białko (proteiny)', type: 'num', u: 'kg', up: 1, extra: 1 },
+        { k: 'tbw', l: 'Woda całkowita (TBW)', type: 'num', u: 'kg', extra: 1 },
+        { k: 'ecw', l: 'Woda pozakomórkowa (ECW)', type: 'num', u: 'kg', extra: 1 },
+        { k: 'icw', l: 'Woda wewnątrzkomórkowa (ICW)', type: 'num', u: 'kg', up: 1, extra: 1 },
+        { k: 'ecwTbw', l: 'ECW/TBW', type: 'num', u: '%', down: 1, extra: 1 },
+        { k: 'phase', l: 'Kąt fazowy', type: 'num', u: '°', up: 1, extra: 1 },
         { k: 'physique', l: 'Ocena budowy ciała (1–9)', type: 'num', u: '' }] },
       { t: 'Tanita – analiza segmentalna', onlyIf: 1, f: [
         { k: 'segFatRA', l: 'Tłuszcz – prawa ręka', type: 'num', u: '%', down: 1 }, { k: 'segFatLA', l: 'Tłuszcz – lewa ręka', type: 'num', u: '%', down: 1 },
@@ -150,8 +156,10 @@ function newForm(c, type, member) {
   (c.forms = c.forms || []).push(f); save(true);
   go(`#/c/${c.id}/f/${f.id}`);
 }
+const PHYSIQUE = ['', 'Ukryta otyłość', 'Otyły', 'Silnie zbudowany', 'Niewysportowany', 'Normalny', 'Standardowo umięśniony', 'Szczupły', 'Szczupły, umięśniony', 'Bardzo umięśniony'];
 function fieldValueText(fd, a) {
   const v = a[fd.k];
+  if (fd.k === 'physique' && PHYSIQUE[parseNum(v)]) return `${parseNum(v)} – ${PHYSIQUE[parseNum(v)]}`;
   if (fd.type === 'multi') {
     const arr = (v || []).slice(); if (a[fd.k + '_o']) arr.push(`${fd.other}: ${a[fd.k + '_o']}`);
     return arr.map(x => (a[fd.k + '_p'] === x ? '⭐ ' : '') + x).join('; ');
@@ -296,7 +304,7 @@ function clientProfile(c) {
     const first = P.ms[0], last = P.ms[P.ms.length - 1];
     const rows = MEASURE_KEYS.filter(fd => P.ms.some(m => m.a[fd.k] != null && m.a[fd.k] !== '')).map(fd => {
       const vals = P.ms.map(m => parseNum(m.a[fd.k])); const lv = parseNum(last.a[fd.k]), fv = vals.find(v => v != null);
-      return `<div class="list-i" style="padding:7px 0"><div class="grow small">${esc(fd.l.replace(/\s*\(.*\)/, ''))}</div>${spark(vals, 70, 22)}<div style="min-width:74px;text-align:right"><b>${lv != null ? fmtNum(lv) : '–'}</b> <span class="tiny muted">${fd.u || ''}</span><br>${P.ms.length > 1 && lv != null && fv != null ? deltaHtml(fd, lv - fv) : ''}</div></div>`;
+      return `<div class="list-i" style="padding:7px 0"><div class="grow small">${esc(fd.l.replace(/\s*\(.*\)/, ''))}</div>${spark(vals, 70, 22)}<div style="min-width:74px;text-align:right"><b>${lv != null ? fmtNum(lv) : '–'}</b>${fd.k === 'physique' && PHYSIQUE[lv] ? `<br><span class="tiny muted">${PHYSIQUE[lv]}</span>` : ''} <span class="tiny muted">${fd.u || ''}</span><br>${P.ms.length > 1 && lv != null && fv != null ? deltaHtml(fd, lv - fv) : ''}</div></div>`;
     }).join('');
     h += `<div class="sec">📏 Pomiary ${P.ms.length > 1 ? `<span style="text-transform:none;font-weight:500">(${fmtDate(first.date)} → ${fmtDate(last.date)})</span>` : ''}</div><div class="card">${rows || '<div class="small muted">Pusty pomiar</div>'}</div>`;
   }
@@ -324,10 +332,23 @@ function bindProfile(c) {
 // ---------------------------------------------------------- Tanita: wczytywanie pliku CSV (karta SD / eksport z programu)
 const TANITA_CODES = { Wk: 'weight', FW: 'fatPct', fW: 'fatKg', mW: 'muscle', MW: 'ffm', ww: 'water', bW: 'bone', IF: 'visceral', rB: 'bmr', rA: 'metaAge', MI: 'bmi', Hm: 'height',
   FR: 'segFatRL', FL: 'segFatLL', Fr: 'segFatRA', Fl: 'segFatLA', FT: 'segFatT', mR: 'segMusRL', mL: 'segMusLL', mr: 'segMusRA', ml: 'segMusLA', mT: 'segMusT' };
-const TANITA_NAMES = [ // eksporty z nagłówkami słownymi (GMON, Excel, PL/EN)
-  [/(^|\b)(body ?)?weight|masa cia[łl]a|^waga/i, 'weight'], [/fat ?%|body fat|fat percent|tkank\w* t[łl]uszcz|t[łl]uszcz.*%/i, 'fatPct'], [/fat mass|masa t[łl]uszcz/i, 'fatKg'],
-  [/muscle mass|masa mi[ęe][śs]/i, 'muscle'], [/ffm|fat free|beztłuszcz|beztluszcz/i, 'ffm'], [/water ?%|tbw ?%|woda|body water/i, 'water'], [/bone|kost/i, 'bone'],
-  [/visceral|trzewn/i, 'visceral'], [/bmr|metabolic rate|przemian/i, 'bmr'], [/metabolic age|wiek metab/i, 'metaAge'], [/^bmi\b/i, 'bmi'], [/height|wzrost/i, 'height'], [/physique|budow/i, 'physique']];
+const TANITA_SKIP = /ideal|target|docel|po[żz][ąa]dan|standard|norm|zakres|range|kj\b|score|ocena mi|ocena t|lb|\bft\b|kąt.*(rl|ll|ra|la)/i;
+const TANITA_NAMES = [ // eksporty z nagłówkami słownymi (Tanita Pro / GMON / Excel, PL i EN) – kolejność ma znaczenie
+  [/ecw ?\/ ?tbw/i, 'ecwTbw'], [/\becw\b|pozakom/i, 'ecw'], [/\bicw\b|wewn[ąa]trzkom/i, 'icw'],
+  [/tbw ?%|water ?%|woda.*%|%.*wod|nawodni/i, 'water'], [/\btbw\b|total body water|woda/i, 'tbw'],
+  [/visceral|trzewn/i, 'visceral'], [/metabolic age|wiek metab/i, 'metaAge'], [/bmr|metabolic rate|przemian|podstawow/i, 'bmr'],
+  [/physique|budow/i, 'physique'], [/^bmi\b|\bbmi\b/i, 'bmi'], [/protein|bia[łl]k/i, 'protein'], [/bone|ko[śs]c|kost/i, 'bone'],
+  [/phase|fazow/i, 'phase'], [/ffm|fat free|beztłuszcz|beztluszcz/i, 'ffm'],
+  [/fat mass|masa t[łl]uszcz|t[łl]uszcz.*kg/i, 'fatKg'], [/fat ?%|body fat|fat percent|tkank\w* t[łl]uszcz|t[łl]uszcz/i, 'fatPct'],
+  [/muscle|mi[ęe][śs]/i, 'muscle'], [/height|wzrost/i, 'height'], [/weight|masa cia[łl]a|^waga|^masa$/i, 'weight']];
+function tanitaHeader(hd) { hd = String(hd || '').trim(); if (TANITA_CODES[hd]) return TANITA_CODES[hd];
+  const own = FORMS.pomiary.sections.flatMap(x => x.f).find(fd => fold(fd.l) === fold(hd.replace(/\s*\((kg|cm|%|kcal|lat|°)\)\s*$/, ''))); if (own) return own.k;
+  let seg = hd.match(/(mi[ęe][śs]|muscle|t[łl]uszcz|fat).*?(prawa|prawe|lewa|lewe|right|left|korpus|tu[łl][óo]w|trunk)\s*(r[ęe]k|rami|arm|nog|leg)?/i);
+  const seg2 = !seg && hd.match(/(prawa|prawe|lewa|lewe|right|left|korpus|tu[łl][óo]w|trunk)\s*(r[ęe]k|rami|arm|nog|leg)?.*?(mi[ęe][śs]|muscle|t[łl]uszcz|fat)/i);
+  if (seg2) seg = [0, seg2[3], seg2[1], seg2[2]];
+  if (seg && /t[łl]|fat/i.test(seg[1]) && /kg|mass|masa/i.test(hd)) return null;
+  if (seg) { const mus = /mi|mus/i.test(seg[1]), side = /^(p|r)/i.test(seg[2]) ? 'R' : /^(l)/i.test(seg[2]) ? 'L' : 'T', limb = !seg[3] ? '' : /r[ęe]k|rami|arm/i.test(seg[3]) ? 'A' : 'L';
+    return 'seg' + (mus ? 'Mus' : 'Fat') + (side === 'T' ? 'T' : side + limb); } if (!hd || TANITA_SKIP.test(hd)) return null; if (/^(prawe|lewe|prawa|lewa|right|left|trunk|korpus|tu[łl][óo]w)/i.test(hd)) return null; return (TANITA_NAMES.find(([re]) => re.test(hd)) || [])[1] || null; }
 function splitCsvLine(line, dl) {
   dl = dl || (line.includes(';') ? ';' : line.includes('\t') ? '\t' : ',');
   const out = []; let cur = '', q = false;
@@ -336,6 +357,7 @@ function splitCsvLine(line, dl) {
 }
 function tanitaDate(s) {
   s = String(s || '').replace(/"/g, '').trim(); let m;
+  if (/^\d{5}(\.\d+)?$/.test(s) && +s > 30000 && +s < 80000) return new Date(Date.UTC(1899, 11, 30) + Math.floor(+s) * 864e5).toISOString().slice(0, 10);
   if ((m = s.match(/^(\d{4})[\/.\-](\d{1,2})[\/.\-](\d{1,2})/))) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
   if ((m = s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})/))) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
   return null;
@@ -359,9 +381,9 @@ function parseTanita(text, fileName) {
   // 2) tabela z nagłówkiem (kody lub nazwy kolumn)
   for (let h = 0; h < Math.min(lines.length, 5); h++) {
     const dl = lines[h].includes(';') ? ';' : lines[h].includes('\t') ? '\t' : ',';
-    const head = splitCsvLine(lines[h], dl); const map = head.map(hd => TANITA_CODES[hd] || (TANITA_NAMES.find(([re]) => re.test(hd)) || [])[1] || null);
+    const head = splitCsvLine(lines[h], dl); const map = head.map(tanitaHeader);
     if (!map.includes('weight') || map.filter(Boolean).length < 3) continue;
-    const di = head.findIndex(hd => /^(da|date|data|dt)\b/i.test(hd)), ti = head.findIndex(hd => /^(ti|time|godz)/i.test(hd)), ii = head.findIndex(hd => /^(id|name|imi)/i.test(hd));
+    const di = head.findIndex(hd => /^(da|date|data|dt|measure.*date|data pomiaru)\b/i.test(hd)), ti = head.findIndex(hd => /^(ti|time|godz)/i.test(hd)), ii = head.findIndex(hd => /^(id|name|imi)/i.test(hd));
     for (const l of lines.slice(h + 1)) {
       const t = splitCsvLine(l, dl), r = { a: {} };
       map.forEach((k, i) => { if (k && !(k in r.a)) { const v = num(t[i]); if (v != null) r.a[k] = v; } });
@@ -371,14 +393,58 @@ function parseTanita(text, fileName) {
     }
     if (recs.length) return recs;
   }
+  // 3) pojedynczy wynik w pionie: „Masa ciała; 113,4; kg”
+  const r = { a: {} };
+  for (const l of lines) {
+    const t = splitCsvLine(l); const k = tanitaHeader(t[0]);
+    if (/^(data|date|datum)\b/i.test(t[0] || '')) r.date = tanitaDate(t.slice(1).find(x => tanitaDate(x)));
+    if (!k || k in r.a) continue;
+    const v = t.slice(1).map(num).find(x => x != null); if (v != null) r.a[k] = v;
+  }
+  if (r.a.weight != null && Object.keys(r.a).length >= 3) { r.date = r.date || fileDate; r.time = ''; r.id = ''; recs.push(r); }
   return recs;
 }
+// minimalny czytnik .xlsx (zip + XML) – bez bibliotek, przez DecompressionStream
+async function readXlsx(buf) {
+  const u8 = new Uint8Array(buf), dv = new DataView(buf), files = {};
+  let e = u8.length - 22; while (e > 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+  if (e <= 0) throw new Error('to nie jest plik xlsx');
+  let p = dv.getUint32(e + 16, true); const n = dv.getUint16(e + 10, true);
+  for (let i = 0; i < n; i++) {
+    const meth = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true), nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), off = dv.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nl));
+    const lo = off + 30 + dv.getUint16(off + 26, true) + dv.getUint16(off + 28, true);
+    files[name] = { meth, data: u8.subarray(lo, lo + csize) };
+    p += 46 + nl + xl + cl;
+  }
+  const get = async name => { const f = files[name]; if (!f) return null; if (f.meth === 0) return new TextDecoder().decode(f.data);
+    const ds = new Blob([f.data]).stream().pipeThrough(new DecompressionStream('deflate-raw')); return await new Response(ds).text(); };
+  const dom = x => new DOMParser().parseFromString(x, 'application/xml');
+  const ssx = await get('xl/sharedStrings.xml'); const ss = ssx ? [...dom(ssx).getElementsByTagName('si')].map(si => [...si.getElementsByTagName('t')].map(t => t.textContent).join('')) : [];
+  const sheets = Object.keys(files).filter(f => /^xl\/worksheets\/sheet\d+\.xml$/.test(f)).sort((a, b) => parseInt(a.match(/\d+/)) - parseInt(b.match(/\d+/)));
+  const col = ref => { let c = 0; for (const ch of ref.replace(/\d+/g, '')) c = c * 26 + ch.charCodeAt(0) - 64; return c - 1; };
+  const out = [];
+  for (const sh of sheets) {
+    for (const row of dom(await get(sh)).getElementsByTagName('row')) {
+      const arr = [];
+      for (const c of row.getElementsByTagName('c')) { const v = c.getElementsByTagName('v')[0], is = c.getElementsByTagName('is')[0]; let val = v ? v.textContent : is ? is.textContent : '';
+        if (c.getAttribute('t') === 's') val = ss[+val] || ''; arr[col(c.getAttribute('r') || 'A')] = val; }
+      out.push(Array.from(arr, x => (x ?? '').replace(/;/g, ',')).join(';'));
+    }
+    out.push('');
+  }
+  return out.join('\n');
+}
 function tanitaImport(c, member, target) { // target: istniejący formularz pomiarów do uzupełnienia (opcjonalnie)
-  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.csv,.txt,.tsv,text/*,*/*';
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.csv,.txt,.tsv,.xlsx,text/*,*/*';
   inp.onchange = async () => {
     const files = [...inp.files]; let recs = [];
-    for (const f of files) { const buf = await f.arrayBuffer(); let txt = new TextDecoder('utf-8').decode(buf); if (txt.includes('�')) txt = new TextDecoder('windows-1250').decode(buf); recs = recs.concat(parseTanita(txt, f.name)); }
-    if (!recs.length) return modal(`<h3>Nie rozpoznano wyników</h3><p class="small muted">Wybierz plik CSV z karty SD wagi (folder TANITA) albo eksport z programu Tanity (CSV). Jeśli masz tylko PDF lub zdjęcie wydruku – wyślij go mi, a przepiszę wyniki.</p><button class="btn p w" data-x>OK</button>`, (m, close) => m.querySelector('[data-x]').onclick = close);
+    for (const f of files) { const buf = await f.arrayBuffer(); let txt;
+      if (/\.xlsx$/i.test(f.name) || new Uint8Array(buf.slice(0, 2)).join() === '80,75') { try { txt = await readXlsx(buf); } catch (e) { txt = ''; } }
+      else if (/\.(pdf|png|jpe?g|heic|webp)$/i.test(f.name)) txt = '';
+      else { txt = new TextDecoder('utf-8').decode(buf); if (txt.includes('\uFFFD')) txt = new TextDecoder('windows-1250').decode(buf); }
+      recs = recs.concat(parseTanita(txt, f.name)); }
+    if (!recs.length) return modal(`<h3>Nie rozpoznano wyników</h3><p class="small muted">Aplikacja czyta eksport z programu Tanita Pro (Excel .xlsx lub CSV) i pliki CSV z karty SD wagi. Raportu PDF/PNG nie odczyta – w Tanita Pro użyj „Eksportuj” przy kliencie albo wpisz wyniki ręcznie.</p><button class="btn p w" data-x>OK</button>`, (m, close) => m.querySelector('[data-x]').onclick = close);
     recs.sort((x, y) => ((y.date || '') + y.time).localeCompare((x.date || '') + x.time));
     const ids = [...new Set(recs.map(r => r.id).filter(Boolean))];
     const line = r => [r.a.weight != null ? fmtNum(r.a.weight) + ' kg' : '', r.a.fatPct != null ? fmtNum(r.a.fatPct) + '% tł.' : '', r.a.muscle != null ? fmtNum(r.a.muscle) + ' kg mięśni' : ''].filter(Boolean).join(' · ');
