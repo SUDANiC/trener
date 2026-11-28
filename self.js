@@ -250,6 +250,7 @@ function renderCal() {
       ...(ev.series ? [{ label: 'Usuń całą serię od tego dnia', icon: '🗑️', danger: 1, fn: () => { C.events = C.events.filter(x => !(x.series === ev.series && x.date >= ev.date)); save(); renderCal(); } }] : []),
       { label: 'Usuń', icon: '🗑️', danger: 1, fn: () => { C.events = C.events.filter(x => x !== ev); save(); renderCal(); } }]); });
   document.getElementById('calm').onclick = () => menu([
+    { label: 'Forma i podsumowanie tygodnia', icon: '📈', fn: () => { ui.formWeek = monday(sel); go('#/forma'); } },
     { label: 'Dodaj blok treningowy (np. 4+1)', icon: '🧱', fn: blockEditor },
     { label: 'Bloki treningowe', icon: '📋', fn: blockList },
     { label: 'Dodaj zawody', icon: '🏁', fn: () => prompt2('Zawody', [{ k: 'n', label: 'Nazwa', v: 'Ironman' }, { k: 'd', label: 'Data (RRRR-MM-DD)', v: sel }], o => { if (o.n && /^\d{4}-\d{2}-\d{2}$/.test(o.d)) { C.races.push({ id: nid(), name: o.n, date: o.d }); save(); renderCal(); } }) },
@@ -294,10 +295,108 @@ function blockList() {
   menu(B.map(b => ({ label: `${b.name} · od ${b.start} · ${b.work}+${b.deload}${b.cycles > 1 ? ' ×' + b.cycles : ''}`, icon: '🧱', fn: () => confirmBox(`Usunąć blok „${b.name}”?`, () => { cal().blocks = B.filter(x => x !== b); save(); renderCal(); }) })));
 }
 // karta na ekranie głównym
+function fsHome() { const f = formStatus(); return f ? `<div class="small" style="margin-top:8px">Forma: <b style="color:${f.st[1]}">${f.st[0]}</b>${f.notes.length ? ` <span class="tiny muted">· ${esc(f.notes[0])}</span>` : ''}</div>` : ''; }
 function selfHomeCard() {
   if (!DB) return '';
   const c = selfClient(), t = todayYmd(), it = dayItems(t), race = nextRace(), wi = weekInfo(t);
   const plan = it.plan.map(p => `<span class="chip" style="${p.ok ? `background:${SPORT[p.e.type][2]};color:#fff;border-color:transparent` : `border-color:${SPORT[p.e.type][2]}`}">${SPORT[p.e.type][1]} ${esc(p.e.title || SPORT[p.e.type][0])}${p.ok ? ' ✓' : ''}</span>`).join(' ');
   return `<div class="card" style="border-color:var(--accent)" onclick="go('#/cal')"><div class="row"><div class="grow"><b>📅 Mój trening</b><div class="tiny muted">${wi ? `${esc(wi.b.name)} · ${wi.deload ? '<span class="hl">deload</span>' : 'tydz. ' + wi.no + '/' + wi.b.work}` : 'Kalendarz, bloki i zawody'}${race ? ` · 🏁 ${esc(race.name)} za ${Math.round((new Date(race.date + 'T12:00:00') - new Date(t + 'T12:00:00')) / 864e5)} dni` : ''}</div></div><span class="muted">›</span></div>
-  ${plan ? `<div style="margin-top:8px">Dziś: ${plan}</div>` : ''}${c ? `<button class="btn sm" style="margin-top:8px" onclick="event.stopPropagation();go('#/c/${c.id}')">🏋️ Mój profil i historia</button>` : ''}</div>`;
+  ${plan ? `<div style="margin-top:8px">Dziś: ${plan}</div>` : ''}${fsHome()}
+  <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn sm" onclick="event.stopPropagation();go('#/forma')">📈 Forma i tydzień</button>${c ? `<button class="btn sm" onclick="event.stopPropagation();go('#/c/${c.id}')">🏋️ Mój profil</button>` : ''}</div></div>`;
+}
+
+// ---------------------------------------------------------- forma: obciążenie (CTL/ATL/TSB), HRV, sen, siła
+function formSeries(until) {
+  const G = DB.garmin; if (!G || !Object.keys(G.acts || {}).length) return null;
+  const acts = Object.values(G.acts), first = acts.reduce((m, a) => a.date < m ? a.date : m, '9999');
+  const end = until || todayYmd(), load = {};
+  for (const a of acts) load[a.date] = (load[a.date] || 0) + (a.load || 0);
+  const kC = 1 - Math.exp(-1 / 42), kA = 1 - Math.exp(-1 / 7), out = [];
+  let ctl = 0, atl = 0;
+  for (let d = first; d <= end; d = addDays(d, 1)) { const L = load[d] || 0; ctl += (L - ctl) * kC; atl += (L - atl) * kA; out.push({ d, L, ctl, atl, tsb: ctl - atl }); }
+  return out;
+}
+const avgOf = a => { a = a.filter(x => x != null && !isNaN(x)); return a.length ? a.reduce((x, y) => x + y, 0) / a.length : null; };
+function dayRange(from, to) { const r = []; for (let d = from; d <= to; d = addDays(d, 1)) r.push(d); return r; }
+function formStatus(at) {
+  const end = at || todayYmd(), S = formSeries(end); if (!S || S.length < 14) return null;
+  const now = S[S.length - 1], wk = S[S.length - 8] || S[0], m3 = S.slice(-90);
+  const tsbP = now.ctl ? now.tsb / now.ctl * 100 : 0, ramp = wk.ctl ? (now.ctl - wk.ctl) / wk.ctl * 100 : 0, maxCtl = Math.max(...m3.map(x => x.ctl));
+  const days7 = dayRange(addDays(end, -6), end), days28 = dayRange(addDays(end, -34), addDays(end, -7));
+  const hrv7 = avgOf(days7.map(d => (gDay(d) || {}).hrv)), hrv28 = avgOf(days28.map(d => (gDay(d) || {}).hrv));
+  const unb = days7.filter(d => ['UNBALANCED', 'LOW', 'POOR'].includes((gDay(d) || {}).hrvStatus)).length;
+  const sl7 = avgOf(days7.map(d => (gDay(d) || {}).sleep)), sl28 = avgOf(days28.map(d => (gDay(d) || {}).sleep));
+  const hrvDrop = hrv7 && hrv28 ? (hrv7 - hrv28) / hrv28 * 100 : null;
+  let st;
+  if (now.ctl < 15) st = ['Mało treningu', '#94a3b8', 'Obciążenie z ostatnich tygodni jest niskie – buduj regularność.'];
+  else if (tsbP < -30) st = ['Duże zmęczenie', '#ef4444', 'Ostatni tydzień był dużo cięższy niż Twoja średnia. Dobry moment na lżejsze dni lub deload.'];
+  else if (tsbP < -10) st = ['Produktywny trening', '#22c55e', 'Trenujesz wyraźnie powyżej średniej – organizm się adaptuje. Pilnuj snu i regeneracji.'];
+  else if (tsbP <= 15) st = ['Utrzymanie', '#3d8bfd', 'Obciążenie zbliżone do Twojej średniej – stabilnie.'];
+  else if (now.ctl >= maxCtl * 0.9) st = ['Świeżość – szczyt formy', '#a78bfa', 'Wysoka forma i odpoczęty organizm – dobry moment na start lub test.'];
+  else st = ['Spadek obciążenia', '#f59e0b', 'Trenujesz mniej niż wcześniej – forma powoli spada (roztrenowanie).'];
+  const notes = [];
+  if (ramp > 12) notes.push(`Obciążenie rośnie szybko (+${Math.round(ramp)}% w tydzień) – uważaj na przeciążenie.`);
+  if (hrvDrop != null && hrvDrop < -7) notes.push(`HRV niższe o ${Math.round(-hrvDrop)}% niż w poprzednich 4 tygodniach.`);
+  if (unb >= 3) notes.push(`HRV niezbalansowane przez ${unb} z ostatnich 7 dni.`);
+  if (sl7 && sl7 < 7) notes.push(`Średnio ${fmtNum(Math.round(sl7 * 10) / 10)} h snu w ostatnim tygodniu.`);
+  if (hrvDrop != null && hrvDrop > 5 && tsbP > -10) notes.push('HRV powyżej Twojej normy – organizm dobrze się regeneruje.');
+  const race = nextRace(), dr = race ? Math.round((new Date(race.date + 'T12:00:00') - new Date(end + 'T12:00:00')) / 864e5) : null;
+  if (race && dr <= 21) notes.push(dr <= 7 ? `Do ${race.name} ${dr} dni – czas na lekkie, krótkie jednostki.` : `Do ${race.name} ${dr} dni – okres zmniejszania obciążenia (taper).`);
+  return { st, notes, now, tsbP, ramp, hrv7, hrv28, hrvDrop, unb, sl7, sl28, S };
+}
+// tydzień: liczby
+function weekReport(mon) {
+  const days = dayRange(mon, addDays(mon, 6)), prevMon = addDays(mon, -7);
+  const sum = ds => { const r = {}; for (const d of ds) for (const a of gActs(d)) { const t = G2T[a.sport] || 'inne'; const x = r[t] = r[t] || { n: 0, sec: 0, m: 0, load: 0 }; x.n++; x.sec += a.dur || 0; x.m += a.dist || 0; x.load += a.load || 0; } return r; };
+  const cur = sum(days), prev = sum(dayRange(prevMon, addDays(prevMon, 6)));
+  const avg4 = {}; for (let w = 1; w <= 4; w++) { const r = sum(dayRange(addDays(mon, -7 * w), addDays(mon, -7 * w + 6))); for (const [k, v] of Object.entries(r)) (avg4[k] = avg4[k] || { sec: 0 }).sec += v.sec / 4; }
+  const acts = days.flatMap(d => gActs(d));
+  const longest = sp => acts.filter(a => a.sport === sp).sort((a, b) => (b.dist || b.dur) - (a.dist || a.dur))[0];
+  // siła z aplikacji / Hevy
+  const c = selfClient(); const ses = c ? c.sessions.filter(s => !s.live && s.date && s.date.slice(0, 10) >= mon && s.date.slice(0, 10) <= days[6]) : [];
+  let sets = 0, ton = 0; for (const s of ses) for (const en of s.entries) for (const x of en.sets) if (x.type !== 'w') { sets++; if (x.kg && x.reps) ton += x.kg * x.reps; }
+  const prs = [];
+  if (c) { const before = {}; for (const s of c.sessions) { if (!s.date || s.date.slice(0, 10) >= mon) continue; for (const en of s.entries) { const k = norm(exName(c, en.exId)); for (const x of en.sets) if (x.type !== 'w' && x.kg) before[k] = Math.max(before[k] || 0, x.kg); } }
+    for (const s of ses) for (const en of s.entries) { const k = norm(exName(c, en.exId)); const top = Math.max(0, ...en.sets.filter(x => x.type !== 'w' && x.kg).map(x => x.kg)); if (top && before[k] && top > before[k] && !prs.some(p => p.k === k)) prs.push({ k, name: exName(c, en.exId), kg: top, was: before[k] }); } }
+  // plan vs wykonanie
+  let planned = 0, ok = 0; for (const d of days) for (const p of dayItems(d).plan) { planned++; if (p.ok) ok++; }
+  const g = days.map(d => gDay(d) || {});
+  const fs = formStatus(days[6] < todayYmd() ? days[6] : todayYmd());
+  return { mon, days, cur, prev, avg4, longest, ses, sets, ton, prs, planned, ok, hrv: avgOf(g.map(x => x.hrv)), unb: g.filter(x => x.hrvStatus === 'UNBALANCED').length, sleep: avgOf(g.map(x => x.sleep)), score: avgOf(g.map(x => x.sleepScore)), load: Object.values(cur).reduce((n, v) => n + v.load, 0), prevLoad: Object.values(prev).reduce((n, v) => n + v.load, 0), fs, wi: weekInfo(mon) };
+}
+function pctChip(a, b) { if (!b) return ''; const p = Math.round((a - b) / b * 100); if (Math.abs(p) < 3) return '<span class="tiny muted">±0%</span>'; return `<span class="tiny" style="color:${p > 0 ? 'var(--ok)' : 'var(--warn)'}">${p > 0 ? '+' : '−'}${Math.abs(p)}%</span>`; }
+function formChart(S, days = 84) {
+  const s = S.slice(-days), W = 340, H = 120, P = 4;
+  const mx = Math.max(...s.map(x => Math.max(x.ctl, x.atl)), 1), mn = Math.min(0, ...s.map(x => x.tsb));
+  const X = i => P + i / (s.length - 1) * (W - 2 * P), Y = v => H - P - (v - mn) / (mx - mn) * (H - 2 * P);
+  const line = (k, col, w) => `<polyline points="${s.map((x, i) => X(i).toFixed(1) + ',' + Y(x[k]).toFixed(1)).join(' ')}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linejoin="round"/>`;
+  const bars = s.map((x, i) => x.L ? `<rect x="${(X(i) - 1.2).toFixed(1)}" y="${Y(Math.min(x.L / 4, mx))}" width="2.4" height="${(Y(0) - Y(Math.min(x.L / 4, mx))).toFixed(1)}" fill="var(--line)"/>` : '').join('');
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">${bars}<line x1="${P}" x2="${W - P}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--line)" stroke-dasharray="3 3"/>${line('tsb', '#f59e0b', 1.6)}${line('atl', '#ef4444', 1.4)}${line('ctl', '#3d8bfd', 2.4)}</svg>
+  <div class="tiny muted" style="display:flex;gap:12px;flex-wrap:wrap;margin-top:4px"><span><b style="color:#3d8bfd">━</b> kondycja (42 dni)</span><span><b style="color:#ef4444">━</b> zmęczenie (7 dni)</span><span><b style="color:#f59e0b">━</b> świeżość</span><span>▮ obciążenie dnia</span></div>`;
+}
+function renderForm2() {
+  const t = todayYmd(), mon = ui.formWeek || monday(t);
+  const R = weekReport(mon), fs = formStatus();
+  const head = fs ? `<div class="card" style="border-color:${fs.st[1]};background:linear-gradient(135deg,${fs.st[1]}22,transparent)">
+    <div class="tiny muted">STATUS FORMY · dziś</div><div style="font-size:22px;font-weight:800;color:${fs.st[1]};margin:2px 0 4px">${fs.st[0]}</div><div class="small">${fs.st[2]}</div>
+    ${fs.notes.map(n => `<div class="small" style="margin-top:6px">• ${esc(n)}</div>`).join('')}
+    <div class="row" style="margin-top:10px"><div class="stat"><b>${Math.round(fs.now.ctl)}</b><span class="tiny muted">kondycja</span></div><div class="stat"><b>${Math.round(fs.now.atl)}</b><span class="tiny muted">zmęczenie</span></div><div class="stat"><b style="color:${fs.st[1]}">${fs.now.tsb > 0 ? '+' : ''}${Math.round(fs.now.tsb)}</b><span class="tiny muted">świeżość</span></div></div>
+    ${fs.hrv7 ? `<div class="tiny muted" style="margin-top:8px">HRV 7 dni: <b>${Math.round(fs.hrv7)}</b>${fs.hrv28 ? ` (norma ${Math.round(fs.hrv28)})` : ''}${fs.sl7 ? ` · sen: <b>${fmtNum(Math.round(fs.sl7 * 10) / 10)} h</b>` : ''}</div>` : ''}
+    <div style="margin-top:10px">${formChart(fs.S)}</div></div>` : `<div class="card"><b>Brak danych z Garmina</b><div class="small muted">Wczytaj plik z Garmina w kalendarzu (⋯ → Wczytaj plik z Garmina).</div></div>`;
+  const spRows = Object.keys(SPORT).filter(k => R.cur[k] || R.prev[k]).map(k => { const c = R.cur[k] || { n: 0, sec: 0, m: 0 }, p = R.prev[k] || { sec: 0 }, a = R.avg4[k] || { sec: 0 };
+    return `<div class="list-i" style="padding:8px 0"><span style="font-size:20px">${SPORT[k][1]}</span><div class="grow"><div>${SPORT[k][0]} <span class="tiny muted">${c.n}×</span></div><div class="tiny muted">${c.m ? km(c.m) + ' · ' : ''}4 tyg. śr.: ${hm(a.sec)}</div></div><div style="text-align:right"><b>${hm(c.sec)}</b><br>${pctChip(c.sec, p.sec)}</div></div>`; }).join('');
+  const L = sp => { const a = R.longest(sp); return a ? `<div class="small">• Najdłuższy ${SPORT[G2T[sp]][0].toLowerCase()}: <b>${a.dist ? km(a.dist) : hm(a.dur)}</b> · ${hm(a.dur)}${pace(a) ? ' · ' + pace(a) : ''}${a.hr ? ' · ♥ ' + a.hr : ''}</div>` : ''; };
+  const end = addDays(mon, 6), lbl = d => new Date(d + 'T12:00:00').toLocaleDateString('pl-PL', { day: 'numeric', month: 'short' });
+  $app.innerHTML = `${topBar('📈 Forma', { back: 1 })}<main>${head}
+  <div class="row" style="margin:16px 0 8px"><button class="ib" id="pw">‹</button><div class="grow" style="text-align:center"><b>Tydzień ${lbl(mon)} – ${lbl(end)}</b>${R.wi ? `<div class="tiny ${R.wi.deload ? 'hl' : 'muted'}">${esc(R.wi.b.name)} · ${R.wi.deload ? 'deload' : 'tydz. ' + R.wi.no + '/' + R.wi.b.work}</div>` : ''}</div><button class="ib" id="nw" ${mon >= monday(t) ? 'disabled style="opacity:.3"' : ''}>›</button></div>
+  <div class="row" style="margin-bottom:10px"><div class="stat"><b>${Math.round(R.load)}</b><span class="tiny muted">obciążenie ${pctChip(R.load, R.prevLoad)}</span></div><div class="stat"><b>${hm(Object.values(R.cur).reduce((n, v) => n + v.sec, 0))}</b><span class="tiny muted">czas</span></div>${R.planned ? `<div class="stat"><b>${Math.round(R.ok / R.planned * 100)}%</b><span class="tiny muted">planu (${R.ok}/${R.planned})</span></div>` : ''}</div>
+  <div class="card">${spRows || '<div class="small muted">Brak aktywności w tym tygodniu</div>'}<div class="tiny muted" style="margin-top:6px">% = zmiana czasu względem poprzedniego tygodnia</div></div>
+  ${R.ses.length ? `<div class="card"><b>🏋️ Siła</b><div class="small" style="margin-top:4px">${R.ses.length} ${R.ses.length === 1 ? 'trening' : 'treningi'} · ${R.sets} serii roboczych · ${fmtNum(Math.round(R.ton / 100) / 10)} t objętości</div>${R.prs.length ? `<div class="small" style="margin-top:6px"><b>🏆 Rekordy ciężaru:</b>${R.prs.slice(0, 6).map(p => `<div>• ${esc(p.name)}: <b>${fmtNum(p.kg)} kg</b> <span class="tiny muted">(było ${fmtNum(p.was)})</span></div>`).join('')}</div>` : ''}</div>` : ''}
+  <div class="card"><b>✨ Najważniejsze</b><div style="margin-top:4px">${L('run')}${L('bike')}${L('swim')}
+  ${R.hrv ? `<div class="small">• HRV śr. <b>${Math.round(R.hrv)}</b>${R.unb ? ` · niezbalansowane ${R.unb} dni` : ''}</div>` : ''}${R.sleep ? `<div class="small">• Sen śr. <b>${fmtNum(Math.round(R.sleep * 10) / 10)} h</b>${R.score ? ` · ocena ${Math.round(R.score)}` : ''}</div>` : ''}
+  ${R.fs ? `<div class="small">• Status na koniec tygodnia: <b style="color:${R.fs.st[1]}">${R.fs.st[0]}</b></div>` : ''}</div></div>
+  <div class="tiny muted" style="margin:4px 2px 0">Kondycja i zmęczenie to średnie kroczące obciążenia z Garmina (42 i 7 dni); świeżość = kondycja − zmęczenie. To wskazówki treningowe, nie ocena zdrowia.</div>
+  </main>`;
+  document.getElementById('pw').onclick = () => { ui.formWeek = addDays(mon, -7); renderForm2(); };
+  document.getElementById('nw').onclick = () => { if (mon < monday(t)) { ui.formWeek = addDays(mon, 7); renderForm2(); } };
 }

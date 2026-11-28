@@ -281,6 +281,7 @@ function render() {
   if (h[0] === 'settings') return renderSettings();
   if (h[0] === 'unify') return renderUnify();
   if (h[0] === 'cal') return renderCal();
+  if (h[0] === 'forma') return renderForm2();
   if (h[0] === 'c') {
     const c = client(h[1]); if (!c) return go('#/');
     if (h.length === 2) return renderClient(c);
