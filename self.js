@@ -131,7 +131,12 @@ function garminImportUi() {
     catch (e) { toast('Garmin: ' + e.message); }
   });
 }
-const gActs = date => Object.values((DB.garmin || {}).acts || {}).filter(a => a.date === date).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+let gIdx = null, gIdxKey = '';
+function gActs(date) { // indeks po dacie, przebudowywany po wczytaniu nowego pliku
+  const G = DB.garmin || {}, key = (G.updated || '') + Object.keys(G.acts || {}).length;
+  if (key !== gIdxKey) { gIdx = new Map(); for (const a of Object.values(G.acts || {})) { if (!gIdx.has(a.date)) gIdx.set(a.date, []); gIdx.get(a.date).push(a); } for (const l of gIdx.values()) l.sort((a, b) => (a.time || '').localeCompare(b.time || '')); gIdxKey = key; }
+  return gIdx.get(date) || [];
+}
 const gDay = date => ((DB.garmin || {}).days || {})[date] || null;
 function selfSessions(date) { const c = selfClient(); return c ? c.sessions.filter(s => !s.live && s.date && s.date.slice(0, 10) === date) : []; }
 const hm = sec => { const m = Math.round((sec || 0) / 60); return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min` : `${m} min`; };
