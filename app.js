@@ -280,6 +280,7 @@ function render() {
   if (h[0] === 'review') return renderReview();
   if (h[0] === 'settings') return renderSettings();
   if (h[0] === 'unify') return renderUnify();
+  if (h[0] === 'cal') return renderCal();
   if (h[0] === 'c') {
     const c = client(h[1]); if (!c) return go('#/');
     if (h.length === 2) return renderClient(c);
@@ -413,12 +414,12 @@ function lastActivity(c) {
 function renderHome() {
   const amb = totalAmb();
   const q = norm(ui.search);
-  const list = DB.clients.filter(c => !c.archived && (!q || norm(c.name).includes(q)))
+  const list = DB.clients.filter(c => !c.archived && !c.self && (!q || norm(c.name).includes(q)))
     .sort((a, b) => a.name.localeCompare(b.name, 'pl'));
   const arch = DB.clients.filter(c => c.archived);
-  $app.innerHTML = `${topBar('Podopieczni', { right: `${Drive.icon()}<button class="ib" onclick="go('#/review')" aria-label="Do sprawdzenia">⚠️${amb ? `<span class="dot">${amb}</span>` : ''}</button><button class="ib" onclick="go('#/settings')" aria-label="Ustawienia">⚙️</button>` })}
+  $app.innerHTML = `${topBar('Podopieczni', { right: `${Drive.icon()}<button class="ib" onclick="go('#/review')" aria-label="Do sprawdzenia">⚠️${amb ? `<span class="dot">${amb}</span>` : ''}</button><button class="ib" onclick="go('#/cal')" aria-label="Kalendarz">📅</button><button class="ib" onclick="go('#/settings')" aria-label="Ustawienia">⚙️</button>` })}
   <main><input class="search" id="q" placeholder="Szukaj podopiecznego…" value="${esc(ui.search)}">
-  ${q ? '' : Drive.banner() + measureReminderCard()}
+  ${q ? '' : Drive.banner() + selfHomeCard() + measureReminderCard()}
   ${list.map(c => { const a = ambCount(c); return `<button class="card row" style="width:100%;text-align:left" onclick="go('#/c/${c.id}')">
     <div class="av" style="background:${colorFor(c.name)}">${esc(initials(c.name))}</div>
     <div class="grow"><div style="font-weight:700" class="ell">${esc(c.name)}</div>
@@ -513,6 +514,7 @@ function newPlan(c) {
 function sessionSummary(c, s) {
   return s.entries.slice(0, 6).map(en => {
     const best = en.sets.filter(x => x.kg != null || x.reps != null || x.sec || x.raw);
+    const work = best.filter(x => x.type !== 'w'); if (work.length) { const top = work.reduce((a, b) => (b.kg || 0) > (a.kg || 0) ? b : a); best.splice(0, best.length, top, ...work.filter(x => x !== top)); }
     return `<div class="small ell">${en.member && s.members ? `<b style="color:${memberColor(c, en.member)}">${esc(en.member[0])}</b> ` : ''}<span class="muted">${best.length}×</span> ${esc(exName(c, en.exId))} ${best[0] ? `<span class="muted">· ${setPlain(best[0])}</span>` : ''}</div>`;
   }).join('') + (s.entries.length > 6 ? `<div class="tiny muted">+${s.entries.length - 6} więcej</div>` : '');
 }
@@ -967,6 +969,8 @@ function renderSettings() {
   <button class="btn p w" onclick="exportData()">Eksportuj kopię (.json)</button><div style="height:8px"></div>
   <button class="btn w" onclick="pickImport()">Wczytaj plik z danymi / kopię</button></div>
   <div class="card"><b>⏱ Przerwa między seriami</b><div class="row" style="margin-top:8px">${[60, 90, 120, 180].map(v => `<button class="btn sm grow ${ui.restSec === v ? 'p' : ''}" data-rest="${v}">${v}s</button>`).join('')}</div></div>
+  <div class="card"><b>🏃 Mój trening</b><p class="small muted">Twój profil „Ja”, kalendarz, historia z Hevy i dane z Garmina.${DB.garmin && DB.garmin.to ? ' Garmin wczytany do ' + fmtDate(DB.garmin.to) + '.' : ''}</p>
+  <div class="row" style="flex-wrap:wrap;gap:8px"><button class="btn sm grow" onclick="go('#/cal')">📅 Kalendarz</button><button class="btn sm grow" onclick="hevyImportUi()">📥 Hevy (CSV)</button><button class="btn sm grow" onclick="garminImportUi()">⌚ Plik Garmin</button></div></div>
   <div class="card"><b>📏 Przypomnienie o pomiarach</b><div class="tiny muted">Licząc od ostatniego pomiaru danej osoby</div><div class="row" style="margin-top:8px">${[[30, '1 mies.'], [42, '6 tyg.'], [60, '2 mies.'], [90, '3 mies.']].map(([v, l]) => `<button class="btn sm grow ${measureEvery() === v ? 'p' : ''}" data-mev="${v}">${l}</button>`).join('')}</div></div>
   <div class="card small muted">Źródła bazy ćwiczeń: ilustracje – Exercise data by <a href="https://repdb.co" target="_blank" rel="noopener">RepDB (repdb.co)</a>; zdjęcia – free-exercise-db (domena publiczna).</div>
   <div class="card small muted">Podopiecznych: ${DB.clients.length} · rozmiar danych: ${(size / 1024).toFixed(0)} KB${DB.importedAt ? ' · import z Excela: ' + fmtDate(DB.importedAt) : ''}</div>

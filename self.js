@@ -1,0 +1,298 @@
+/* Mój trening: profil „Ja”, import historii z Hevy (CSV), dane z Garmina, kalendarz z blokami i zawodami */
+'use strict';
+
+// ---------------------------------------------------------- profil „Ja”
+function selfClient(create) {
+  let c = DB.clients.find(x => x.self);
+  if (!c && create) { c = { id: nid(), name: 'Ja', self: true, members: [], archived: false, warmup: [], notes: [], docs: [], plans: [], sessions: [], sheets: [], forms: [] }; DB.clients.unshift(c); }
+  return c;
+}
+function pickFile(accept, fn) {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = accept;
+  inp.onchange = async () => { const f = inp.files[0]; if (f) fn(f, await f.text()); };
+  inp.click();
+}
+
+// ---------------------------------------------------------- Hevy CSV
+function parseCsv(text) { // pełny parser CSV (cudzysłowy, przecinki i nowe linie w notatkach)
+  const rows = []; let row = [], cur = '', q = false;
+  text = text.replace(/^﻿/, '');
+  const dl = (text.split('\n')[0].match(/;/g) || []).length > (text.split('\n')[0].match(/,/g) || []).length ? ';' : ',';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += ch; continue; }
+    if (ch === '"') q = true;
+    else if (ch === dl) { row.push(cur); cur = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cur); rows.push(row); row = []; cur = ''; }
+    else cur += ch;
+  }
+  if (cur || row.length) { row.push(cur); rows.push(row); }
+  return rows.filter(r => r.some(x => x.trim()));
+}
+const MON = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11, sty: 0, lut: 1, kwi: 3, maj: 4, cze: 5, lip: 6, sie: 7, wrz: 8, paz: 9, 'paź': 9, lis: 10, gru: 11 };
+function parseHevyDate(s) {
+  s = String(s || '').trim(); let m;
+  if ((m = s.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{1,2}):(\d{2})/))) return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+  if ((m = s.match(/^(\d{1,2})\s+([A-Za-zżźćńółęąśŻŹĆŃÓŁĘĄŚ]{3})[a-ząćęłńóśźż]*\.?\s+(\d{4}),?\s+(\d{1,2}):(\d{2})/))) { const mo = MON[m[2].toLowerCase()]; if (mo != null) return new Date(+m[3], mo, +m[1], +m[4], +m[5]); }
+  if ((m = s.match(/^([A-Za-z]{3})[a-z]*\s+(\d{1,2}),?\s+(\d{4}),?\s+(\d{1,2}):(\d{2})/))) { const mo = MON[m[1].toLowerCase()]; if (mo != null) return new Date(+m[3], mo, +m[2], +m[4], +m[5]); }
+  if ((m = s.match(/^(\d{1,2})[./](\d{1,2})[./](\d{4}),?\s+(\d{1,2}):(\d{2})/))) return new Date(+m[3], +m[2] - 1, +m[1], +m[4], +m[5]);
+  const d = new Date(s); return isNaN(d) ? null : d;
+}
+function hevyWorkouts(text) {
+  const rows = parseCsv(text); if (rows.length < 2) return [];
+  const h = rows[0].map(x => x.trim().toLowerCase()), col = n => h.indexOf(n);
+  const ix = { title: col('title'), start: col('start_time'), end: col('end_time'), ex: col('exercise_title'), ss: col('superset_id'), note: col('exercise_notes'), type: col('set_type'), kg: col('weight_kg'), lb: col('weight_lbs'), reps: col('reps'), km: col('distance_km'), mi: col('distance_miles'), sec: col('duration_seconds'), rpe: col('rpe'), desc: col('description') };
+  if (ix.title < 0 || ix.start < 0 || ix.ex < 0) throw new Error('To nie wygląda na eksport treningów z Hevy');
+  const num = v => { if (v == null) return null; v = String(v).trim().replace(',', '.'); if (!v) return null; const n = parseFloat(v); return isNaN(n) ? null : n; };
+  const map = new Map();
+  for (const r of rows.slice(1)) {
+    const key = r[ix.title] + '|' + r[ix.start];
+    if (!map.has(key)) { const st = parseHevyDate(r[ix.start]), en = parseHevyDate(r[ix.end]); if (!st) continue; map.set(key, { title: r[ix.title].trim(), start: st, end: en, desc: ix.desc >= 0 ? r[ix.desc] : '', ex: [] }); }
+    const w = map.get(key); if (!w) continue;
+    const name = r[ix.ex].trim(); let e = w.ex[w.ex.length - 1];
+    if (!e || e.name !== name) { e = { name, ss: ix.ss >= 0 && r[ix.ss] !== '' ? r[ix.ss] : null, note: ix.note >= 0 ? r[ix.note].trim() : '', sets: [] }; w.ex.push(e); }
+    let kg = ix.kg >= 0 ? num(r[ix.kg]) : null; if (kg == null && ix.lb >= 0 && num(r[ix.lb]) != null) kg = Math.round(num(r[ix.lb]) * 0.45359237 * 4) / 4;
+    const km = ix.km >= 0 ? num(r[ix.km]) : ix.mi >= 0 && num(r[ix.mi]) != null ? num(r[ix.mi]) * 1.609344 : null;
+    const t = (ix.type >= 0 ? r[ix.type] : '').toLowerCase();
+    const s = { kg, reps: ix.reps >= 0 ? num(r[ix.reps]) : null, sec: ix.sec >= 0 ? num(r[ix.sec]) : null, done: true };
+    if (kg === 0) s.kg = null;
+    if (t.startsWith('warm')) s.type = 'w'; else if (t.startsWith('fail')) s.type = 'f'; else if (t.startsWith('drop')) s.type = 'd';
+    if (km) s.raw = fmtNum(Math.round(km * 100) / 100) + ' km';
+    const rpe = ix.rpe >= 0 ? num(r[ix.rpe]) : null; if (rpe) s.note = 'RPE ' + fmtNum(rpe);
+    for (const k of ['reps', 'sec']) if (!s[k]) delete s[k];
+    e.sets.push(s);
+  }
+  return [...map.values()].sort((a, b) => a.start - b.start);
+}
+function importHevy(text) {
+  const ws = hevyWorkouts(text); if (!ws.length) throw new Error('Nie znaleziono treningów w pliku');
+  const c = selfClient(true), iso = d => { const z = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return z.toISOString().slice(0, 19); };
+  const have = new Set(c.sessions.map(s => s.hevy).filter(Boolean));
+  const plans = new Map(c.plans.map(p => [norm(p.name), p]));
+  const latest = new Map(); for (const w of ws) latest.set(norm(w.title), w);
+  // plany = nazwy treningów z Hevy; ćwiczenia w kolejności z ostatniego treningu
+  for (const [k, w] of latest) {
+    let p = plans.get(k);
+    if (!p) { p = { id: nid(), name: w.title, member: null, hevy: true, exercises: [] }; c.plans.push(p); plans.set(k, p); }
+    if (p.hevy) {
+      const old = new Map(p.exercises.map(e => [norm(e.name), e]));
+      p.exercises = w.ex.map(e => old.get(norm(e.name)) || { id: nid(), name: e.name, target: { sets: e.sets.filter(x => x.type !== 'w').length || null }, note: '', mode: modeOf(e) });
+      p.archived = (Date.now() - w.start) > 60 * 864e5;
+    }
+  }
+  let added = 0;
+  for (const w of ws) {
+    const hid = iso(w.start) + '|' + w.title; if (have.has(hid)) continue;
+    const p = plans.get(norm(w.title));
+    const ssMap = {};
+    const entries = w.ex.map(e => {
+      let ex = p.exercises.find(x => norm(x.name) === norm(e.name)) || (c.extraEx = c.extraEx || []).find(x => norm(x.name) === norm(e.name));
+      if (!ex) { ex = { id: nid(), name: e.name, mode: modeOf(e) }; c.extraEx.push(ex); }
+      if (e.ss != null && !ssMap[e.ss]) ssMap[e.ss] = nid().slice(-5);
+      return { exId: ex.id, member: null, ss: e.ss != null ? ssMap[e.ss] : undefined, mode: modeOf(e), note: e.note || undefined, sets: e.sets };
+    });
+    c.sessions.push({ id: nid(), hevy: hid, planId: p.id, date: iso(w.start), dur: w.end ? Math.round((w.end - w.start) / 60000) : null, source: 'hevy', label: w.title, note: w.desc || undefined, entries });
+    added++;
+  }
+  save(true);
+  return { added, total: ws.length, c };
+}
+function modeOf(e) {
+  const s = e.sets.filter(x => x.kg != null || x.reps != null || x.sec);
+  if (s.length && s.every(x => x.sec && x.reps == null)) return s.some(x => x.kg != null) ? 'kgt' : 't';
+  if (s.length && s.every(x => x.kg == null)) return 'r';
+  return 'kgr';
+}
+function hevyImportUi() {
+  pickFile('.csv,text/csv,*/*', (f, text) => {
+    try { const r = importHevy(text); toast(`Hevy: dodano ${r.added} z ${r.total} treningów`); ui.tab[r.c.id] = 'historia'; saveUi(); go('#/c/' + r.c.id); }
+    catch (e) { modal(`<h3>Nie udało się wczytać</h3><p class="small muted">${esc(e.message)}. W Hevy: Profil → ⚙️ Ustawienia → Eksport i import danych → Eksportuj treningi.</p><button class="btn p w" data-x>OK</button>`, (m, close) => m.querySelector('[data-x]').onclick = close); }
+  });
+}
+
+// ---------------------------------------------------------- Garmin
+const SPORT = { // typ w kalendarzu
+  sila: ['Siła', '🏋️', '#3d8bfd'], bieg: ['Bieg', '🏃', '#22c55e'], rower: ['Rower', '🚴', '#f59e0b'], basen: ['Pływanie', '🏊', '#06b6d4'],
+  mobilnosc: ['Mobilność / joga', '🧘', '#a78bfa'], inne: ['Inne', '⚡', '#94a3b8'], odpoczynek: ['Odpoczynek', '😴', '#64748b'], zawody: ['Zawody', '🏁', '#ef4444'] };
+const G2T = { run: 'bieg', bike: 'rower', swim: 'basen', strength: 'sila', mobility: 'mobilnosc', walk: 'inne', other: 'inne' };
+function importGarmin(text) {
+  const d = JSON.parse(text);
+  if (d.format !== 'garmin-trener/1') throw new Error('To nie jest plik z Garmina przygotowany przez Claude');
+  const G = DB.garmin = DB.garmin || { acts: {}, days: {} };
+  let na = 0; for (const a of d.activities || []) { if (!G.acts[a.id]) na++; G.acts[a.id] = a; }
+  for (const x of d.days || []) G.days[x.date] = Object.assign(G.days[x.date] || {}, x);
+  G.updated = new Date().toISOString(); G.to = d.to > (G.to || '') ? d.to : G.to;
+  save(true);
+  return { na, nd: (d.days || []).length, from: d.from, to: d.to };
+}
+function garminImportUi() {
+  pickFile('.json,application/json,*/*', (f, text) => {
+    try { const r = importGarmin(text); toast(`Garmin: ${r.na} nowych aktywności, ${r.nd} dni`); render(); }
+    catch (e) { toast('Garmin: ' + e.message); }
+  });
+}
+const gActs = date => Object.values((DB.garmin || {}).acts || {}).filter(a => a.date === date).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+const gDay = date => ((DB.garmin || {}).days || {})[date] || null;
+function selfSessions(date) { const c = selfClient(); return c ? c.sessions.filter(s => !s.live && s.date && s.date.slice(0, 10) === date) : []; }
+const hm = sec => { const m = Math.round((sec || 0) / 60); return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min` : `${m} min`; };
+const km = m => m ? fmtNum(Math.round(m / 100) / 10) + ' km' : '';
+function pace(a) {
+  if (!a.dist || !a.dur) return '';
+  if (a.sport === 'run') { const s = a.dur / (a.dist / 1000); return `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}/km`; }
+  if (a.sport === 'swim') { const s = a.dur / (a.dist / 100); return `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}/100 m`; }
+  if (a.sport === 'bike') return fmtNum(Math.round(a.dist / a.dur * 36) / 10) + ' km/h';
+  return '';
+}
+
+// ---------------------------------------------------------- kalendarz: dane
+function cal() { return DB.cal = DB.cal || { events: [], blocks: [], races: [] }; }
+const ymd = d => { const z = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return z.toISOString().slice(0, 10); };
+const addDays = (s, n) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() + n); return ymd(d); };
+const monday = s => { const d = new Date(s + 'T12:00:00'); const wd = (d.getDay() + 6) % 7; return addDays(s, -wd); };
+const todayYmd = () => ymd(new Date());
+function weekInfo(date) {
+  const m = monday(date);
+  for (const b of cal().blocks) {
+    const per = b.work + b.deload, total = per * (b.cycles || 1);
+    const w = Math.round((new Date(m + 'T12:00:00') - new Date(b.start + 'T12:00:00')) / (7 * 864e5));
+    if (w >= 0 && w < total) { const k = w % per; return { b, deload: k >= b.work, no: k + 1, per, cycle: Math.floor(w / per) + 1 }; }
+  }
+  return null;
+}
+function nextRace() { const t = todayYmd(); return cal().races.filter(r => r.date >= t).sort((a, b) => a.date.localeCompare(b.date))[0] || null; }
+function dayItems(date) { // plan + wykonanie, z dopasowaniem
+  const evs = cal().events.filter(e => e.date === date);
+  const acts = gActs(date), ses = selfSessions(date);
+  const done = acts.map(a => ({ kind: 'g', type: G2T[a.sport] || 'inne', a, used: false }));
+  // trening siłowy z aplikacji/Hevy zastępuje „Siłę” z Garmina tego dnia
+  if (ses.length) { const gi = done.filter(x => x.type === 'sila'); ses.forEach((s, i) => { if (gi[i]) { gi[i].s = s; } else done.push({ kind: 's', type: 'sila', s, used: false }); }); }
+  const plan = evs.map(e => { const m = done.find(x => !x.used && x.type === e.type); if (m) m.used = true; return { e, m, ok: !!m || e.done }; });
+  return { plan, extra: done.filter(x => !x.used), races: cal().races.filter(r => r.date === date) };
+}
+function weekStats(mon) {
+  const per = {}; let load = 0, hrv = [], sleep = [];
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(mon, i);
+    for (const e of cal().events.filter(x => x.date === d)) (per[e.type] = per[e.type] || { plan: 0, done: 0 }).plan += (e.dur || 0);
+    for (const a of gActs(d)) { const t = G2T[a.sport] || 'inne'; (per[t] = per[t] || { plan: 0, done: 0 }).done += Math.round(a.dur / 60); load += a.load || 0; }
+    if (!gActs(d).some(a => a.sport === 'strength')) for (const s of selfSessions(d)) (per.sila = per.sila || { plan: 0, done: 0 }).done += s.dur || 0;
+    const g = gDay(d); if (g && g.hrv) hrv.push(g.hrv); if (g && g.sleep) sleep.push(g.sleep);
+  }
+  const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+  return { per, load: Math.round(load), hrv: avg(hrv), sleep: avg(sleep) };
+}
+
+// ---------------------------------------------------------- kalendarz: widok
+function renderCal() {
+  const C = cal();
+  const sel = ui.calDay || todayYmd();
+  const mStart = (ui.calMonth || sel.slice(0, 7)) + '-01';
+  const first = monday(mStart), d0 = new Date(mStart + 'T12:00:00');
+  const mName = d0.toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' });
+  const race = nextRace(), t = todayYmd();
+  let grid = '';
+  for (let w = 0; w < 6; w++) {
+    const wm = addDays(first, w * 7); if (w > 3 && wm.slice(0, 7) !== mStart.slice(0, 7)) break;
+    const wi = weekInfo(wm);
+    grid += `<div class="cw ${wi && wi.deload ? 'dl' : ''}">${wi ? `<span class="cwl">${wi.deload ? 'D' : wi.no}</span>` : '<span class="cwl"></span>'}`;
+    for (let i = 0; i < 7; i++) {
+      const d = addDays(wm, i), it = dayItems(d);
+      const dots = it.plan.map(p => `<i style="${p.ok ? `background:${SPORT[p.e.type][2]}` : `border:2px solid ${SPORT[p.e.type][2]}`}"></i>`).join('')
+        + it.extra.map(x => `<i style="background:${SPORT[x.type][2]}"></i>`).join('') + (it.races.length ? '<b>🏁</b>' : '');
+      grid += `<button class="cd ${d.slice(0, 7) !== mStart.slice(0, 7) ? 'out' : ''} ${d === t ? 'tod' : ''} ${d === sel ? 'sel' : ''}" data-d="${d}"><span>${+d.slice(8)}</span><div class="dots">${dots}</div></button>`;
+    }
+    grid += '</div>';
+  }
+  // dzień
+  const it = dayItems(sel), g = gDay(sel), wi = weekInfo(sel);
+  const actLine = a => `${a.name || ''} · ${hm(a.dur)}${a.dist ? ' · ' + km(a.dist) : ''}${pace(a) ? ' · ' + pace(a) : ''}${a.hr ? ' · ♥ ' + a.hr : ''}${a.load ? ' · obc. ' + a.load : ''}`;
+  const doneHtml = x => x.s ? `<div class="tiny" style="color:var(--ok)" data-ses="${x.s.id}">✓ ${esc(x.s.label || 'Trening')} · ${x.s.dur || '?'} min · ${x.s.entries.length} ćw. ›</div>` : x.a ? `<div class="tiny" style="color:var(--ok)">✓ ${esc(actLine(x.a))}</div>` : '';
+  const dayHtml = `
+  <div class="sec">${new Date(sel + 'T12:00:00').toLocaleDateString('pl-PL', { weekday: 'long', day: 'numeric', month: 'long' })}${wi ? ` · <span style="text-transform:none;color:${wi.deload ? 'var(--warn)' : 'var(--muted)'}">${esc(wi.b.name)} · ${wi.deload ? 'deload' : 'tydz. ' + wi.no + '/' + wi.b.work}</span>` : ''}</div>
+  <div class="card">
+    ${it.races.map(r => `<div class="list-i"><span style="font-size:22px">🏁</span><div class="grow"><b>${esc(r.name)}</b><div class="tiny muted">zawody</div></div></div>`).join('')}
+    ${it.plan.map(p => `<div class="list-i" data-ev="${p.e.id}"><span class="evd" style="border-color:${SPORT[p.e.type][2]};${p.ok ? `background:${SPORT[p.e.type][2]}` : ''}">${p.ok ? '✓' : ''}</span><div class="grow"><div>${SPORT[p.e.type][1]} ${esc(p.e.title || SPORT[p.e.type][0])}${p.e.dur ? ` <span class="tiny muted">${hm(p.e.dur * 60)}</span>` : ''}</div>${p.e.note ? `<div class="tiny muted">${esc(p.e.note)}</div>` : ''}${p.m ? doneHtml(p.m) : p.e.done ? '<div class="tiny" style="color:var(--ok)">✓ odhaczone ręcznie</div>' : sel < t ? '<div class="tiny hl">nie wykonano</div>' : ''}</div><span class="muted">⋯</span></div>`).join('')}
+    ${it.extra.map(x => `<div class="list-i"><span class="evd" style="border-color:${SPORT[x.type][2]};background:${SPORT[x.type][2]}">✓</span><div class="grow"><div>${SPORT[x.type][1]} ${esc(x.s ? x.s.label || 'Trening siłowy' : x.a.name || SPORT[x.type][0])} <span class="tiny muted">poza planem</span></div>${doneHtml(x)}</div></div>`).join('')}
+    ${!it.plan.length && !it.extra.length && !it.races.length ? '<div class="small muted">Nic nie zaplanowano</div>' : ''}
+    ${g ? `<div class="tiny muted" style="margin-top:8px">${g.sleep ? `😴 ${fmtNum(Math.round(g.sleep * 10) / 10)} h snu${g.sleepScore ? ' (' + g.sleepScore + ')' : ''}` : ''}${g.hrv ? ` · HRV ${g.hrv}${g.hrvStatus === 'UNBALANCED' ? ' ⚠️' : g.hrvStatus === 'LOW' ? ' 🔻' : ''}` : ''}</div>` : ''}
+    <button class="btn w" id="addev" style="margin-top:10px">＋ Zaplanuj trening</button>
+  </div>`;
+  // tydzień
+  const mon = monday(sel), W = weekStats(mon);
+  const rows = Object.keys(SPORT).filter(k => W.per[k] && (W.per[k].plan || W.per[k].done)).map(k => { const p = W.per[k]; const pct = p.plan ? Math.min(100, Math.round(p.done / p.plan * 100)) : 100;
+    return `<div style="margin:6px 0"><div class="row small"><span class="grow">${SPORT[k][1]} ${SPORT[k][0]}</span><span><b>${hm(p.done * 60)}</b>${p.plan ? ` <span class="muted">/ ${hm(p.plan * 60)}</span>` : ''}</span></div><div class="bar"><i style="width:${pct}%;background:${SPORT[k][2]}"></i></div></div>`; }).join('');
+  const weekHtml = `<div class="sec">Tydzień ${new Date(mon + 'T12:00:00').toLocaleDateString('pl-PL', { day: 'numeric', month: 'short' })} – ${new Date(addDays(mon, 6) + 'T12:00:00').toLocaleDateString('pl-PL', { day: 'numeric', month: 'short' })}</div>
+  <div class="card">${rows || '<div class="small muted">Brak treningów w tym tygodniu</div>'}
+  ${W.load || W.hrv || W.sleep ? `<div class="row" style="margin-top:10px">${W.load ? `<div class="stat"><b>${W.load}</b><span class="tiny muted">obciążenie</span></div>` : ''}${W.hrv ? `<div class="stat"><b>${Math.round(W.hrv)}</b><span class="tiny muted">śr. HRV</span></div>` : ''}${W.sleep ? `<div class="stat"><b>${fmtNum(Math.round(W.sleep * 10) / 10)} h</b><span class="tiny muted">śr. sen</span></div>` : ''}</div>` : ''}</div>`;
+  const gUp = DB.garmin && DB.garmin.to;
+  $app.innerHTML = `${topBar('📅 Kalendarz', { back: 1, right: `<button class="ib" id="calm">⋯</button>` })}<main>
+  ${race ? `<div class="card race"><div class="row"><span style="font-size:26px">🏁</span><div class="grow"><b>${esc(race.name)}</b><div class="tiny muted">${new Date(race.date + 'T12:00:00').toLocaleDateString('pl-PL', { day: 'numeric', month: 'long', year: 'numeric' })}</div></div><div style="text-align:right"><b style="font-size:22px">${Math.round((new Date(race.date + 'T12:00:00') - new Date(t + 'T12:00:00')) / 864e5)}</b><div class="tiny muted">dni · ${Math.ceil((new Date(race.date + 'T12:00:00') - new Date(t + 'T12:00:00')) / (7 * 864e5))} tyg.</div></div></div></div>` : ''}
+  <div class="row" style="margin-bottom:8px"><button class="ib" id="pm">‹</button><div class="grow" style="text-align:center;font-weight:700;text-transform:capitalize">${mName}</div><button class="ib" id="nm">›</button></div>
+  <div class="cal"><div class="cw hd"><span class="cwl"></span>${['Pn', 'Wt', 'Śr', 'Cz', 'Pt', 'So', 'Nd'].map(x => `<span>${x}</span>`).join('')}</div>${grid}</div>
+  <div class="tiny muted" style="margin:6px 2px 0">● wykonane · ○ zaplanowane · lewa kolumna: tydzień bloku, D = deload${gUp ? ` · Garmin do ${fmtDate(gUp)}` : ''}</div>
+  ${dayHtml}${weekHtml}
+  </main>`;
+  const go2 = d => { ui.calDay = d; ui.calMonth = d.slice(0, 7); renderCal(); };
+  $app.querySelectorAll('[data-d]').forEach(b => b.onclick = () => go2(b.dataset.d));
+  document.getElementById('pm').onclick = () => { const d = new Date(mStart + 'T12:00:00'); d.setMonth(d.getMonth() - 1); ui.calMonth = ymd(d).slice(0, 7); renderCal(); };
+  document.getElementById('nm').onclick = () => { const d = new Date(mStart + 'T12:00:00'); d.setMonth(d.getMonth() + 1); ui.calMonth = ymd(d).slice(0, 7); renderCal(); };
+  document.getElementById('addev').onclick = () => eventEditor(null, sel);
+  $app.querySelectorAll('[data-ses]').forEach(b => b.onclick = e => { e.stopPropagation(); const c = selfClient(); go(`#/c/${c.id}/s/${b.dataset.ses}`); });
+  $app.querySelectorAll('[data-ev]').forEach(b => b.onclick = () => { const ev = C.events.find(x => x.id === b.dataset.ev); if (!ev) return;
+    menu([{ label: 'Edytuj', icon: '✏️', fn: () => eventEditor(ev) },
+      { label: ev.done ? 'Cofnij odhaczenie' : 'Odhacz jako wykonane', icon: '✅', fn: () => { ev.done = !ev.done; save(); renderCal(); } },
+      { label: 'Przenieś na inny dzień', icon: '↔️', fn: () => prompt2('Nowa data', [{ k: 'd', label: 'Data (RRRR-MM-DD)', v: ev.date }], o => { if (/^\d{4}-\d{2}-\d{2}$/.test(o.d)) { ev.date = o.d; save(); go2(o.d); } }) },
+      ...(ev.series ? [{ label: 'Usuń całą serię od tego dnia', icon: '🗑️', danger: 1, fn: () => { C.events = C.events.filter(x => !(x.series === ev.series && x.date >= ev.date)); save(); renderCal(); } }] : []),
+      { label: 'Usuń', icon: '🗑️', danger: 1, fn: () => { C.events = C.events.filter(x => x !== ev); save(); renderCal(); } }]); });
+  document.getElementById('calm').onclick = () => menu([
+    { label: 'Dodaj blok treningowy (np. 4+1)', icon: '🧱', fn: blockEditor },
+    { label: 'Bloki treningowe', icon: '📋', fn: blockList },
+    { label: 'Dodaj zawody', icon: '🏁', fn: () => prompt2('Zawody', [{ k: 'n', label: 'Nazwa', v: 'Ironman' }, { k: 'd', label: 'Data (RRRR-MM-DD)', v: sel }], o => { if (o.n && /^\d{4}-\d{2}-\d{2}$/.test(o.d)) { C.races.push({ id: nid(), name: o.n, date: o.d }); save(); renderCal(); } }) },
+    ...(C.races.length ? [{ label: 'Usuń zawody…', icon: '🗑️', fn: () => menu(C.races.map(r => ({ label: `${r.name} · ${r.date}`, icon: '🏁', fn: () => confirmBox(`Usunąć ${r.name}?`, () => { C.races = C.races.filter(x => x !== r); save(); renderCal(); }) }))) }] : []),
+    { label: 'Wczytaj plik z Garmina', icon: '⌚', fn: garminImportUi },
+    { label: 'Wczytaj historię z Hevy (CSV)', icon: '📥', fn: hevyImportUi }]);
+}
+function eventEditor(ev, date) {
+  const e = ev || { type: 'bieg', date, dur: 60 };
+  let type = e.type;
+  modal(`<h3>${ev ? 'Edytuj trening' : 'Zaplanuj trening'}</h3>
+    <div class="chips" style="margin-bottom:10px">${Object.entries(SPORT).filter(([k]) => k !== 'zawody').map(([k, v]) => `<button class="opt ${k === type ? 'on' : ''}" data-ty="${k}">${v[1]} ${v[0]}</button>`).join('')}</div>
+    <label class="field"><span>Data</span><input class="inp" type="date" data-k="date" value="${esc(e.date)}"></label>
+    <div class="row"><label class="field grow"><span>Czas (min)</span><input class="inp" inputmode="numeric" data-k="dur" value="${esc(e.dur || '')}"></label>
+    ${ev ? '' : `<label class="field grow"><span>Powtarzaj co tydzień</span><select class="inp" data-k="rep">${[1, 2, 3, 4, 5, 6, 8, 10, 12].map(n => `<option value="${n}">${n === 1 ? 'nie' : n + ' tyg.'}</option>`).join('')}</select></label>`}</div>
+    <label class="field"><span>Nazwa (opcjonalnie)</span><input class="inp" data-k="title" value="${esc(e.title || '')}" placeholder="np. Z2 długie, interwały 5×1 km, Trening A"></label>
+    <label class="field"><span>Notatka</span><input class="inp" data-k="note" value="${esc(e.note || '')}" placeholder="tętno, tempo, uwagi"></label>
+    <div class="row"><button class="btn grow" data-x>Anuluj</button><button class="btn p grow" data-y>Zapisz</button></div>`, (m, close) => {
+    m.querySelectorAll('[data-ty]').forEach(b => b.onclick = () => { type = b.dataset.ty; m.querySelectorAll('[data-ty]').forEach(x => x.classList.toggle('on', x === b)); });
+    m.querySelector('[data-x]').onclick = close;
+    m.querySelector('[data-y]').onclick = () => {
+      const v = k => { const i = m.querySelector(`[data-k="${k}"]`); return i ? i.value.trim() : ''; };
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(v('date'))) return toast('Podaj datę');
+      const base = { type, dur: parseInt(v('dur'), 10) || null, title: v('title') || null, note: v('note') || null };
+      if (ev) Object.assign(ev, base, { date: v('date') });
+      else { const n = +v('rep') || 1, series = n > 1 ? nid() : undefined; for (let i = 0; i < n; i++) cal().events.push({ id: nid(), date: addDays(v('date'), i * 7), series, ...base }); }
+      save(); close(); ui.calDay = v('date'); renderCal();
+    };
+  });
+}
+function blockEditor() {
+  prompt2('Blok treningowy', [{ k: 'n', label: 'Nazwa', v: 'Blok 4+1' }, { k: 's', label: 'Start – poniedziałek (RRRR-MM-DD)', v: monday(ui.calDay || todayYmd()) },
+    { k: 'w', label: 'Tygodnie pracy', v: '4', type: 'num' }, { k: 'd', label: 'Tygodnie deloadu', v: '1', type: 'num' }, { k: 'c', label: 'Ile razy powtórzyć cykl', v: '1', type: 'num' }], o => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(o.s)) return toast('Podaj datę startu');
+    cal().blocks.push({ id: nid(), name: o.n || 'Blok', start: monday(o.s), work: Math.max(1, parseInt(o.w, 10) || 4), deload: Math.max(0, parseInt(o.d, 10) || 0), cycles: Math.max(1, parseInt(o.c, 10) || 1) });
+    save(); renderCal(); toast('Dodano blok');
+  });
+}
+function blockList() {
+  const B = cal().blocks;
+  if (!B.length) return toast('Brak bloków');
+  menu(B.map(b => ({ label: `${b.name} · od ${b.start} · ${b.work}+${b.deload}${b.cycles > 1 ? ' ×' + b.cycles : ''}`, icon: '🧱', fn: () => confirmBox(`Usunąć blok „${b.name}”?`, () => { cal().blocks = B.filter(x => x !== b); save(); renderCal(); }) })));
+}
+// karta na ekranie głównym
+function selfHomeCard() {
+  if (!DB) return '';
+  const c = selfClient(), t = todayYmd(), it = dayItems(t), race = nextRace(), wi = weekInfo(t);
+  const plan = it.plan.map(p => `<span class="chip" style="${p.ok ? `background:${SPORT[p.e.type][2]};color:#fff;border-color:transparent` : `border-color:${SPORT[p.e.type][2]}`}">${SPORT[p.e.type][1]} ${esc(p.e.title || SPORT[p.e.type][0])}${p.ok ? ' ✓' : ''}</span>`).join(' ');
+  return `<div class="card" style="border-color:var(--accent)" onclick="go('#/cal')"><div class="row"><div class="grow"><b>📅 Mój trening</b><div class="tiny muted">${wi ? `${esc(wi.b.name)} · ${wi.deload ? '<span class="hl">deload</span>' : 'tydz. ' + wi.no + '/' + wi.b.work}` : 'Kalendarz, bloki i zawody'}${race ? ` · 🏁 ${esc(race.name)} za ${Math.round((new Date(race.date + 'T12:00:00') - new Date(t + 'T12:00:00')) / 864e5)} dni` : ''}</div></div><span class="muted">›</span></div>
+  ${plan ? `<div style="margin-top:8px">Dziś: ${plan}</div>` : ''}${c ? `<button class="btn sm" style="margin-top:8px" onclick="event.stopPropagation();go('#/c/${c.id}')">🏋️ Mój profil i historia</button>` : ''}</div>`;
+}

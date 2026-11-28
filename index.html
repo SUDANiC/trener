@@ -117,6 +117,22 @@ details summary{cursor:pointer;font-weight:700;padding:4px 0}
 .mblk{border-left:3px solid var(--line);padding:2px 0 6px 10px;margin-bottom:8px}
 .mblk>b{display:block;margin-bottom:5px}
 .xtra{font-style:normal;font-size:10px;border:1px solid var(--line);border-radius:999px;padding:1px 6px;margin-left:4px;font-weight:500}
+.cal{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:6px}
+.cw{display:grid;grid-template-columns:16px repeat(7,1fr);gap:2px;border-radius:10px}
+.cw.hd span{font-size:11px;color:var(--muted);text-align:center;padding:4px 0}
+.cw.dl{background:rgba(245,158,11,.10)}
+.cwl{font-size:10px;color:var(--muted);display:grid;place-items:center}
+.cw.dl .cwl{color:var(--warn);font-weight:800}
+.cd{min-height:50px;border-radius:9px;padding:4px 1px 3px;display:flex;flex-direction:column;align-items:center;gap:3px;background:none}
+.cd span{font-size:13px;font-weight:600}
+.cd.out{opacity:.35}.cd.tod span{color:var(--accent);font-weight:800}
+.cd.sel{background:var(--card2);outline:1px solid var(--accent)}
+.dots{display:flex;flex-wrap:wrap;justify-content:center;gap:2px;max-width:40px}
+.dots i{width:7px;height:7px;border-radius:50%;display:block;box-sizing:border-box}
+.dots b{font-size:9px;line-height:1}
+.evd{width:26px;height:26px;border-radius:50%;border:2px solid;display:grid;place-items:center;flex:none;font-size:13px;color:#fff;font-weight:800}
+.bar{height:6px;border-radius:3px;background:var(--card2);overflow:hidden;margin-top:4px}.bar i{display:block;height:100%;border-radius:3px}
+.card.race{background:linear-gradient(135deg,rgba(239,68,68,.16),rgba(61,139,253,.10));border-color:rgba(239,68,68,.4)}
 .hl{color:var(--warn)}
 .stat{flex:1;background:var(--card2);border-radius:12px;padding:10px;text-align:center}
 .stat b{display:block;font-size:18px}
@@ -128,6 +144,7 @@ details summary{cursor:pointer;font-weight:700;padding:4px 0}
 <script src="report.js"></script>
 <script src="drive.js"></script>
 <script src="forms.js"></script>
+<script src="self.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
