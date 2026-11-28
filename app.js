@@ -418,6 +418,7 @@ function renderHome() {
   const arch = DB.clients.filter(c => c.archived);
   $app.innerHTML = `${topBar('Podopieczni', { right: `${Drive.icon()}<button class="ib" onclick="go('#/review')" aria-label="Do sprawdzenia">⚠️${amb ? `<span class="dot">${amb}</span>` : ''}</button><button class="ib" onclick="go('#/settings')" aria-label="Ustawienia">⚙️</button>` })}
   <main><input class="search" id="q" placeholder="Szukaj podopiecznego…" value="${esc(ui.search)}">
+  ${q ? '' : measureReminderCard()}
   ${list.map(c => { const a = ambCount(c); return `<button class="card row" style="width:100%;text-align:left" onclick="go('#/c/${c.id}')">
     <div class="av" style="background:${colorFor(c.name)}">${esc(initials(c.name))}</div>
     <div class="grow"><div style="font-weight:700" class="ell">${esc(c.name)}</div>
@@ -936,6 +937,7 @@ async function renderUnify() {
 
 // ------------------------------------------------------------------ ustawienia
 function renderSettings() {
+  setTimeout(() => $app.querySelectorAll('[data-mev]').forEach(b => b.onclick = () => { DB.measureEvery = +b.dataset.mev; save(); renderSettings(); }));
   let size = 0; try { size = (localStorage.getItem(KEY) || '').length; } catch (e) {}
   $app.innerHTML = `${topBar('Ustawienia', { back: 1 })}<main>
   <div class="card"><b>🏷️ Nazwy ćwiczeń z biblioteki</b><p class="small muted">Zamień nazwy w planach podopiecznych na nazwy z biblioteki (z ilustracjami). Niepewne dopasowania zatwierdzasz sam.</p><button class="btn p w" onclick="go('#/unify')">Przejrzyj propozycje</button></div>
@@ -944,6 +946,7 @@ function renderSettings() {
   <button class="btn p w" onclick="exportData()">Eksportuj kopię (.json)</button><div style="height:8px"></div>
   <button class="btn w" onclick="pickImport()">Wczytaj plik z danymi / kopię</button></div>
   <div class="card"><b>⏱ Przerwa między seriami</b><div class="row" style="margin-top:8px">${[60, 90, 120, 180].map(v => `<button class="btn sm grow ${ui.restSec === v ? 'p' : ''}" data-rest="${v}">${v}s</button>`).join('')}</div></div>
+  <div class="card"><b>📏 Przypomnienie o pomiarach</b><div class="tiny muted">Licząc od ostatniego pomiaru danej osoby</div><div class="row" style="margin-top:8px">${[[30, '1 mies.'], [42, '6 tyg.'], [60, '2 mies.'], [90, '3 mies.']].map(([v, l]) => `<button class="btn sm grow ${measureEvery() === v ? 'p' : ''}" data-mev="${v}">${l}</button>`).join('')}</div></div>
   <div class="card small muted">Źródła bazy ćwiczeń: ilustracje – Exercise data by <a href="https://repdb.co" target="_blank" rel="noopener">RepDB (repdb.co)</a>; zdjęcia – free-exercise-db (domena publiczna).</div>
   <div class="card small muted">Podopiecznych: ${DB.clients.length} · rozmiar danych: ${(size / 1024).toFixed(0)} KB${DB.importedAt ? ' · import z Excela: ' + fmtDate(DB.importedAt) : ''}</div>
   <div id="inst"></div>

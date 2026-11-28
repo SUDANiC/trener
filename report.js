@@ -207,6 +207,9 @@ const Report = (() => {
       return { h: sec.t, note: sec.obs, rows };
     }).filter(s => s.rows.length);
     if (f.type === 'ocena') { const fi = assessFindings(f); sections.unshift({ h: 'Do pracy', list: fi.length ? fi : ['Wszystkie testy prawidłowe'], listColor: fi.length ? C.warn : C.ink }); }
+    if (f.type === 'pomiary') { const all = formsOf(c, 'pomiary', f.member).slice().reverse(), first = all[0];
+      if (prev) sections.unshift({ h: `Zmiany od ${new Date(prev.date).toLocaleDateString('pl-PL')}`, list: changeSummary(prev, f) });
+      if (first && first !== prev && first.id !== f.id) sections.splice(1, 0, { h: `Od początku (${new Date(first.date).toLocaleDateString('pl-PL')})`, list: changeSummary(first, f) }); }
     if (f.type === 'ankieta') { const fl = healthFlags(f); if (fl.length) sections.push({ h: 'Uwagi zdrowotne', list: fl, listColor: C.warn }); }
     return { title: S.title, who, subtitle: `${who} · ${plainDate(f.date)}`, sections, file: `${f.type}-${slug(who.split(/\s+/)[0])}-${f.date}` };
   }
@@ -225,6 +228,7 @@ const Report = (() => {
         return [fd.l.replace(/\s*\(.*\)/, '') + (fd.u ? ` (${fd.u})` : ''), ...vs.map(v => v == null ? '–' : fmtNum(v)), ...(ms.length > 1 ? [d == null ? '' : (d > 0 ? '+' : d < 0 ? '−' : '±') + fmtNum(Math.abs(d))] : [])]; });
       if (ms.length === 1) head.push(''), rows.forEach(r => r.push(''));
       sections.push({ h: 'Pomiary', table: { head, rows } });
+      if (P.ms.length > 1) sections.push({ h: 'Co się zmieniło', list: changeSummary(P.ms[0], P.ms[P.ms.length - 1]) });
     }
     const fr = P.fr;
     sections.push({ h: 'Trening', rows: [['Treningi – ostatnie 4 tygodnie', String(fr.w4)], ['Treningi – ostatnie 12 tygodni', String(fr.w12)], ['Wszystkie zapisane treningi', String(fr.all)], ...(fr.last ? [['Ostatni trening', plainDate(fr.last)]] : [])] });
