@@ -127,8 +127,12 @@ function importGarmin(text) {
 }
 function importPlan(text) { // plan treningów przygotowany przez Claude: {format:'trener-plan/1', events:[…], blocks:[…], races:[…]}
   const d = JSON.parse(text), C = cal(); let n = 0;
-  for (const e of d.events || []) { if (!e.id || C.events.some(x => x.id === e.id) || !SPORT[e.type] || !/^\d{4}-\d{2}-\d{2}$/.test(e.date)) continue; C.events.push({ id: e.id, date: e.date, type: e.type, dur: e.dur || null, title: e.title || null, note: e.note || null, series: e.series }); n++; }
-  for (const b of d.blocks || []) if (!C.blocks.some(x => x.id === b.id)) C.blocks.push(b);
+  for (const id of d.remove || []) C.events = C.events.filter(x => x.id !== id);
+  for (const e of d.events || []) { if (!e.id || !SPORT[e.type] || !/^\d{4}-\d{2}-\d{2}$/.test(e.date)) continue;
+    const v = { id: e.id, date: e.date, type: e.type, dur: e.dur || null, km: e.km || null, title: e.title || null, note: e.note || null, series: e.series };
+    const old = C.events.find(x => x.id === e.id);
+    if (old) { if (JSON.stringify({ ...old, done: undefined }) !== JSON.stringify({ ...old, ...v, done: undefined })) { Object.assign(old, v); n++; } } else { C.events.push(v); n++; } }
+  for (const b of d.blocks || []) { const o = C.blocks.find(x => x.id === b.id); o ? Object.assign(o, b) : C.blocks.push(b); }
   for (const r of d.races || []) if (!C.races.some(x => x.id === r.id)) C.races.push(r);
   save(true);
   const first = (d.events || []).map(e => e.date).sort()[0];
@@ -188,9 +192,9 @@ function weekStats(mon) {
   const per = {}; let load = 0, hrv = [], sleep = [];
   for (let i = 0; i < 7; i++) {
     const d = addDays(mon, i);
-    for (const e of cal().events.filter(x => x.date === d)) (per[e.type] = per[e.type] || { plan: 0, done: 0 }).plan += (e.dur || 0);
-    for (const a of gActs(d)) { const t = G2T[a.sport] || 'inne'; (per[t] = per[t] || { plan: 0, done: 0 }).done += Math.round(a.dur / 60); load += a.load || 0; }
-    if (!gActs(d).some(a => a.sport === 'strength')) for (const s of selfSessions(d)) (per.sila = per.sila || { plan: 0, done: 0 }).done += s.dur || 0;
+    for (const e of cal().events.filter(x => x.date === d)) { const x = per[e.type] = per[e.type] || { plan: 0, done: 0, pkm: 0, dkm: 0 }; x.plan += (e.dur || 0); x.pkm += (e.km || 0); }
+    for (const a of gActs(d)) { const t = G2T[a.sport] || 'inne'; const x = per[t] = per[t] || { plan: 0, done: 0, pkm: 0, dkm: 0 }; x.done += Math.round(a.dur / 60); x.dkm += (a.dist || 0) / 1000; load += a.load || 0; }
+    if (!gActs(d).some(a => a.sport === 'strength')) for (const s of selfSessions(d)) (per.sila = per.sila || { plan: 0, done: 0, pkm: 0, dkm: 0 }).done += s.dur || 0;
     const g = gDay(d); if (g && g.hrv) hrv.push(g.hrv); if (g && g.sleep) sleep.push(g.sleep);
   }
   const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
@@ -226,7 +230,7 @@ function renderCal() {
   <div class="sec">${new Date(sel + 'T12:00:00').toLocaleDateString('pl-PL', { weekday: 'long', day: 'numeric', month: 'long' })}${wi ? ` · <span style="text-transform:none;color:${wi.deload ? 'var(--warn)' : 'var(--muted)'}">${esc(wi.b.name)} · ${wi.deload ? 'deload' : 'tydz. ' + wi.no + '/' + wi.b.work}</span>` : ''}</div>
   <div class="card">
     ${it.races.map(r => `<div class="list-i"><span style="font-size:22px">🏁</span><div class="grow"><b>${esc(r.name)}</b><div class="tiny muted">zawody</div></div></div>`).join('')}
-    ${it.plan.map(p => `<div class="list-i" data-ev="${p.e.id}"><span class="evd" style="border-color:${SPORT[p.e.type][2]};${p.ok ? `background:${SPORT[p.e.type][2]}` : ''}">${p.ok ? '✓' : ''}</span><div class="grow"><div>${SPORT[p.e.type][1]} ${esc(p.e.title || SPORT[p.e.type][0])}${p.e.dur ? ` <span class="tiny muted">${hm(p.e.dur * 60)}</span>` : ''}</div>${p.e.note ? `<div class="tiny muted">${esc(p.e.note)}</div>` : ''}${p.m ? doneHtml(p.m) : p.e.done ? '<div class="tiny" style="color:var(--ok)">✓ odhaczone ręcznie</div>' : sel < t ? '<div class="tiny hl">nie wykonano</div>' : ''}</div><span class="muted">⋯</span></div>`).join('')}
+    ${it.plan.map(p => `<div class="list-i" data-ev="${p.e.id}"><span class="evd" style="border-color:${SPORT[p.e.type][2]};${p.ok ? `background:${SPORT[p.e.type][2]}` : ''}">${p.ok ? '✓' : ''}</span><div class="grow"><div>${SPORT[p.e.type][1]} ${esc(p.e.title || SPORT[p.e.type][0])}${p.e.km && !(p.e.title || '').includes('km') ? ` <span class="tiny muted">${fmtNum(p.e.km)} km</span>` : ''}${p.e.dur ? ` <span class="tiny muted">${hm(p.e.dur * 60)}</span>` : ''}</div>${p.e.note ? `<div class="tiny muted">${esc(p.e.note)}</div>` : ''}${p.m ? doneHtml(p.m) : p.e.done ? '<div class="tiny" style="color:var(--ok)">✓ odhaczone ręcznie</div>' : sel < t ? '<div class="tiny hl">nie wykonano</div>' : ''}</div><span class="muted">⋯</span></div>`).join('')}
     ${it.extra.map(x => `<div class="list-i"><span class="evd" style="border-color:${SPORT[x.type][2]};background:${SPORT[x.type][2]}">✓</span><div class="grow"><div>${SPORT[x.type][1]} ${esc(x.s ? x.s.label || 'Trening siłowy' : x.a.name || SPORT[x.type][0])} <span class="tiny muted">poza planem</span></div>${doneHtml(x)}</div></div>`).join('')}
     ${!it.plan.length && !it.extra.length && !it.races.length ? '<div class="small muted">Nic nie zaplanowano</div>' : ''}
     ${g ? `<div class="tiny muted" style="margin-top:8px">${g.sleep ? `😴 ${fmtNum(Math.round(g.sleep * 10) / 10)} h snu${g.sleepScore ? ' (' + g.sleepScore + ')' : ''}` : ''}${g.hrv ? ` · HRV ${g.hrv}${g.hrvStatus === 'UNBALANCED' ? ' ⚠️' : g.hrvStatus === 'LOW' ? ' 🔻' : ''}` : ''}</div>` : ''}
@@ -234,8 +238,10 @@ function renderCal() {
   </div>`;
   // tydzień
   const mon = monday(sel), W = weekStats(mon);
-  const rows = Object.keys(SPORT).filter(k => W.per[k] && (W.per[k].plan || W.per[k].done)).map(k => { const p = W.per[k]; const pct = p.plan ? Math.min(100, Math.round(p.done / p.plan * 100)) : 100;
-    return `<div style="margin:6px 0"><div class="row small"><span class="grow">${SPORT[k][1]} ${SPORT[k][0]}</span><span><b>${hm(p.done * 60)}</b>${p.plan ? ` <span class="muted">/ ${hm(p.plan * 60)}</span>` : ''}</span></div><div class="bar"><i style="width:${pct}%;background:${SPORT[k][2]}"></i></div></div>`; }).join('');
+  const rows = Object.keys(SPORT).filter(k => W.per[k] && (W.per[k].plan || W.per[k].done || W.per[k].pkm)).map(k => { const p = W.per[k], byKm = p.pkm && !p.plan;
+    const pct = byKm ? Math.min(100, Math.round(p.dkm / p.pkm * 100)) : p.plan ? Math.min(100, Math.round(p.done / p.plan * 100)) : 100;
+    const val = byKm ? `<b>${fmtNum(Math.round(p.dkm * 10) / 10)} km</b> <span class="muted">/ ${fmtNum(Math.round(p.pkm * 10) / 10)} km</span>` : `<b>${hm(p.done * 60)}</b>${p.plan ? ` <span class="muted">/ ${hm(p.plan * 60)}</span>` : ''}${p.pkm ? ` <span class="tiny muted">· ${fmtNum(Math.round(p.dkm))}/${fmtNum(p.pkm)} km</span>` : ''}`;
+    return `<div style="margin:6px 0"><div class="row small"><span class="grow">${SPORT[k][1]} ${SPORT[k][0]}</span><span>${val}</span></div><div class="bar"><i style="width:${pct}%;background:${SPORT[k][2]}"></i></div></div>`; }).join('');
   const weekHtml = `<div class="sec">Tydzień ${new Date(mon + 'T12:00:00').toLocaleDateString('pl-PL', { day: 'numeric', month: 'short' })} – ${new Date(addDays(mon, 6) + 'T12:00:00').toLocaleDateString('pl-PL', { day: 'numeric', month: 'short' })}</div>
   <div class="card">${rows || '<div class="small muted">Brak treningów w tym tygodniu</div>'}
   ${W.load || W.hrv || W.sleep ? `<div class="row" style="margin-top:10px">${W.load ? `<div class="stat"><b>${W.load}</b><span class="tiny muted">obciążenie</span></div>` : ''}${W.hrv ? `<div class="stat"><b>${Math.round(W.hrv)}</b><span class="tiny muted">śr. HRV</span></div>` : ''}${W.sleep ? `<div class="stat"><b>${fmtNum(Math.round(W.sleep * 10) / 10)} h</b><span class="tiny muted">śr. sen</span></div>` : ''}</div>` : ''}</div>`;
@@ -274,7 +280,7 @@ function eventEditor(ev, date) {
   modal(`<h3>${ev ? 'Edytuj trening' : 'Zaplanuj trening'}</h3>
     <div class="chips" style="margin-bottom:10px">${Object.entries(SPORT).filter(([k]) => k !== 'zawody').map(([k, v]) => `<button class="opt ${k === type ? 'on' : ''}" data-ty="${k}">${v[1]} ${v[0]}</button>`).join('')}</div>
     <label class="field"><span>Data</span><input class="inp" type="date" data-k="date" value="${esc(e.date)}"></label>
-    <div class="row"><label class="field grow"><span>Czas (min)</span><input class="inp" inputmode="numeric" data-k="dur" value="${esc(e.dur || '')}"></label>
+    <div class="row"><label class="field grow"><span>Czas (min)</span><input class="inp" inputmode="numeric" data-k="dur" value="${esc(e.dur || '')}"></label><label class="field grow"><span>Dystans (km)</span><input class="inp" inputmode="decimal" data-k="km" value="${esc(e.km ? fmtNum(e.km) : '')}"></label></div><div class="row">
     ${ev ? '' : `<label class="field grow"><span>Powtarzaj co tydzień</span><select class="inp" data-k="rep">${[1, 2, 3, 4, 5, 6, 8, 10, 12].map(n => `<option value="${n}">${n === 1 ? 'nie' : n + ' tyg.'}</option>`).join('')}</select></label>`}</div>
     <label class="field"><span>Nazwa (opcjonalnie)</span><input class="inp" data-k="title" value="${esc(e.title || '')}" placeholder="np. Z2 długie, interwały 5×1 km, Trening A"></label>
     <label class="field"><span>Notatka</span><input class="inp" data-k="note" value="${esc(e.note || '')}" placeholder="tętno, tempo, uwagi"></label>
@@ -284,7 +290,7 @@ function eventEditor(ev, date) {
     m.querySelector('[data-y]').onclick = () => {
       const v = k => { const i = m.querySelector(`[data-k="${k}"]`); return i ? i.value.trim() : ''; };
       if (!/^\d{4}-\d{2}-\d{2}$/.test(v('date'))) return toast('Podaj datę');
-      const base = { type, dur: parseInt(v('dur'), 10) || null, title: v('title') || null, note: v('note') || null };
+      const base = { type, dur: parseInt(v('dur'), 10) || null, km: parseNum(v('km')) || null, title: v('title') || null, note: v('note') || null };
       if (ev) Object.assign(ev, base, { date: v('date') });
       else { const n = +v('rep') || 1, series = n > 1 ? nid() : undefined; for (let i = 0; i < n; i++) cal().events.push({ id: nid(), date: addDays(v('date'), i * 7), series, ...base }); }
       save(); close(); ui.calDay = v('date'); renderCal();
@@ -309,7 +315,7 @@ function fsHome() { const f = formStatus(); return f ? `<div class="small" style
 function selfHomeCard() {
   if (!DB) return '';
   const c = selfClient(), t = todayYmd(), it = dayItems(t), race = nextRace(), wi = weekInfo(t);
-  const plan = it.plan.map(p => `<span class="chip" style="${p.ok ? `background:${SPORT[p.e.type][2]};color:#fff;border-color:transparent` : `border-color:${SPORT[p.e.type][2]}`}">${SPORT[p.e.type][1]} ${esc(p.e.title || SPORT[p.e.type][0])}${p.ok ? ' ✓' : ''}</span>`).join(' ');
+  const plan = it.plan.map(p => `<span class="chip" style="${p.ok ? `background:${SPORT[p.e.type][2]};color:#fff;border-color:transparent` : `border-color:${SPORT[p.e.type][2]}`}">${SPORT[p.e.type][1]} ${esc(p.e.title || SPORT[p.e.type][0])}${p.e.km && !(p.e.title || '').includes('km') ? ' ' + fmtNum(p.e.km) + ' km' : ''}${p.ok ? ' ✓' : ''}</span>`).join(' ');
   return `<div class="card" style="border-color:var(--accent)" onclick="go('#/cal')"><div class="row"><div class="grow"><b>📅 Mój trening</b><div class="tiny muted">${wi ? `${esc(wi.b.name)} · ${wi.deload ? '<span class="hl">deload</span>' : 'tydz. ' + wi.no + '/' + wi.b.work}` : 'Kalendarz, bloki i zawody'}${race ? ` · 🏁 ${esc(race.name)} za ${Math.round((new Date(race.date + 'T12:00:00') - new Date(t + 'T12:00:00')) / 864e5)} dni` : ''}</div></div><span class="muted">›</span></div>
   ${plan ? `<div style="margin-top:8px">Dziś: ${plan}</div>` : ''}${fsHome()}
   <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn sm" onclick="event.stopPropagation();go('#/forma')">📈 Forma i tydzień</button><button class="btn sm" onclick="event.stopPropagation();garminImportUi()">⌚ Garmin${DB.garmin && DB.garmin.to ? ' <span class="tiny muted">do ' + fmtDate(DB.garmin.to) + '</span>' : ''}</button>${c ? `<button class="btn sm" onclick="event.stopPropagation();go('#/c/${c.id}')">🏋️ Mój profil</button>` : ''}</div></div>`;
