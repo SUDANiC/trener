@@ -443,6 +443,24 @@ function backupNag() {
   return `<div class="card small"><b>💾 Kopia zapasowa</b><div class="muted" style="margin:4px 0 8px">${last ? `Ostatnia kopia ${Math.floor(days)} dni temu.` : 'Nie masz jeszcze kopii.'} Dane są tylko na tym telefonie – zrób kopię co tydzień.</div><button class="btn sm p" onclick="exportData()">Zrób kopię teraz</button></div>`;
 }
 
+// ------------------------------------------------------------------ eksport planu do Hevy (przez Claude)
+function hevyExport(c, plans) {
+  const out = { format: 'trener-hevy/1', client: c.name, folder: `${c.name} – ${new Date().toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' })}`, plans: plans.map(p => {
+    const ss = ssLabelsFor(p.exercises.map(e => e.ss || null));
+    return { name: p.name, member: p.member || null, exercises: p.exercises.map((e, i) => {
+      const li = libInfo(e.name), l = lastFor(c, e, null, p.member || null), last = prevSets(l);
+      const best = last.filter(x => x.type !== 'W');
+      return { name: e.name, en: li && li.en || null, mode: exMode(c, e), sets: e.target && e.target.sets || null, reps: e.target && e.target.reps || null, target: e.target && e.target.raw || null,
+        superset: ss[i], note: e.note || null, link: e.link || null,
+        last: best.length ? best.map(x => [x.kg != null ? fmtNum(x.kg) + ' kg' : '', x.reps != null ? x.reps + ' powt.' : '', x.sec ? x.sec + ' s' : ''].filter(Boolean).join(' × ')).join(', ') : null };
+    }) };
+  }) };
+  const txt = 'Wyślij do Hevy:\n' + JSON.stringify(out, (k, v) => v === null ? undefined : v);
+  const done = () => modal(`<h3>📤 Skopiowano do Hevy</h3><p class="small muted">Wklej to w czacie z Claude i napisz „wyślij do Hevy”. ${plans.length} ${plans.length === 1 ? 'plan' : 'plany'} · ${plans.reduce((n, p) => n + p.exercises.length, 0)} ćwiczeń. Komputer z aplikacją Claude musi być włączony.</p><button class="btn p w" data-x>OK</button>`, (m, close) => m.querySelector('[data-x]').onclick = close);
+  const manual = () => modal(`<h3>📤 Do Hevy</h3><p class="small muted">Zaznacz cały tekst, skopiuj i wklej w czacie z Claude.</p><textarea class="inp" style="min-height:220px;font-size:12px" readonly>${esc(txt)}</textarea><button class="btn p w" data-x style="margin-top:8px">Zamknij</button>`, (m, close) => { const t = m.querySelector('textarea'); t.focus(); t.select(); m.querySelector('[data-x]').onclick = close; });
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done, manual); else manual();
+}
+
 // ------------------------------------------------------------------ podopieczny
 const CTABS = [['profil', 'Profil'], ['plany', 'Plany'], ['historia', 'Historia'], ['rozgrzewka', 'Rozgrzewka'], ['notatki', 'Notatki'], ['arkusz', 'Arkusz']];
 function renderClient(c) {
@@ -465,6 +483,7 @@ function renderClient(c) {
   const np = document.getElementById('np'); if (np) np.onclick = () => newPlan(c);
   document.getElementById('cm').onclick = () => menu([
     { label: 'Zmień nazwę', icon: '✏️', fn: () => prompt2('Nazwa', [{ k: 'n', label: 'Imię i nazwisko', v: c.name }, { k: 'm', label: 'Osoby w grupie (po przecinku)', v: (c.members || []).join(', ') }], o => { if (o.n) c.name = o.n; c.members = o.m ? o.m.split(',').map(s => s.trim()).filter(Boolean) : []; save(); renderClient(c); }) },
+    { label: 'Aktywne plany do Hevy (kopiuj dla Claude)', icon: '📤', fn: () => { const ps = c.plans.filter(p => !p.archived && p.exercises.length); ps.length ? hevyExport(c, ps) : toast('Brak aktywnych planów'); } },
     { label: c.archived ? 'Przywróć z archiwum' : 'Przenieś do archiwum', icon: '🗄️', fn: () => { c.archived = !c.archived; save(); renderClient(c); } },
     { label: 'Usuń podopiecznego', icon: '🗑️', danger: 1, fn: () => confirmBox(`Usunąć ${c.name} razem z historią?`, () => { DB.clients = DB.clients.filter(x => x !== c); save(); go('#/'); }) },
   ]);
@@ -558,6 +577,7 @@ function renderPlan(c, pid) {
   <button class="btn w" onclick="go('#/c/${c.id}/p/${p.id}/edit')">✏️ Edytuj plan</button></main>`;
   document.getElementById('pm').onclick = () => menu([
     { label: 'Edytuj plan', icon: '✏️', fn: () => go(`#/c/${c.id}/p/${p.id}/edit`) },
+    { label: 'Wyślij do Hevy (kopiuj dla Claude)', icon: '📤', fn: () => hevyExport(c, [p]) },
     { label: 'Duplikuj (nowy blok)', icon: '📄', fn: () => { const np = JSON.parse(JSON.stringify(p)); np.id = nid(); np.name = p.name + ' (kopia)'; np.archived = false; np.exercises.forEach(e => e.id = nid()); c.plans.unshift(np); save(); go(`#/c/${c.id}/p/${np.id}/edit`); } },
     { label: p.archived ? 'Przywróć do aktywnych' : 'Przenieś do starszych planów', icon: '🗄️', fn: () => { p.archived = !p.archived; save(); renderPlan(c, pid); } },
     { label: 'Usuń plan', icon: '🗑️', danger: 1, fn: () => confirmBox(n ? `Plan ma ${n} treningów w historii. Usunąć plan i jego historię?` : 'Usunąć plan?', () => { c.plans = c.plans.filter(x => x !== p); c.sessions = c.sessions.filter(s => s.planId !== p.id); save(); go('#/c/' + c.id); }) },
