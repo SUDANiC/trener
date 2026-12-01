@@ -88,7 +88,20 @@ function exMode(c, ex, en) {
   if (ex && c) { const l = lastFor(c, ex, null, null, true); if (l) { const st = l.en.sets.filter(x => x.kg != null || x.reps != null || x.sec); if (st.length && st.every(x => x.sec && x.reps == null)) return st.some(x => x.kg != null) ? 'kgt' : 't'; } }
   return 'kgr';
 }
-function fold(t) { return String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l'); }
+function fold(t) { return String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ł/g, 'l'); }
+// ------------------------------------------------------------------ objętość: ciężar wpisany na jedną rękę / jedną stronę
+// ×2 gdy: ćwiczenie jednostronne (obie strony) albo hantle/kettle wpisane na jedną rękę (dwie ręce pracują)
+const VOL_UNI = /jednon|jednorac|jednej (nodze|rece|nogi|reki)|jedna (noga|reka|reke)|single[ -]?(leg|arm)?\b|one[ -]?(leg|arm)|\bsl\b|bulgar|wykrok|zakrok|lunge|split squat|step[ -]?up|wejsci\w* na (skrzyn|podwyzsz|lawk)|copenhagen|kopenhas|suitcase|walizk|naprzemian|naprzemienn|alternat|unilateral|na strone|\/strone|per side|turkish|\btgu\b|get[ -]?up|pistol|cossack|kozack|landmine press|pallof|palloff|bird ?dog|deska bokiem|side (plank|bend)/;
+const VOL_PAIR = /hantl|dumbbell|\bdb\b|(press|wyciskan|row|wioslow|uginan|curl)\w*.*(kettl|\bkb\b)|(kettl|\bkb\b).*(press|wyciskan|row|wioslow)|gorilla row/;
+const VOL_ONE = /goblet|pullover|jednym hantl|oburacz|swing|zamach|halo|spacer|farmer|carry/;
+function volMultAuto(name) {
+  const n = fold(name);
+  if (VOL_UNI.test(n) && !/deadbug|dead bug/.test(n)) return 2;
+  if (VOL_PAIR.test(n) && !VOL_ONE.test(n)) return 2;
+  return 1;
+}
+function volMult(name) { const o = DB && DB.volMult && DB.volMult[fold(name)]; return o || volMultAuto(name); }
+function setVol(c, en, x) { return typeof x.kg === 'number' && typeof x.reps === 'number' ? x.kg * x.reps * volMult(exName(c, en.exId)) : 0; }
 function ssLabelsFor(ids) { // superserie: kolejne ćwiczenia z tym samym ss → A1, A2…
   const out = ids.map(() => null); let letter = 0;
   for (let i = 0; i < ids.length;) {
@@ -837,7 +850,7 @@ function renderSession(c, sid) {
   const s = c.sessions.find(x => x.id === sid); if (!s) return go('#/c/' + c.id);
   if (s.live) return go(`#/c/${c.id}/w/${s.id}`);
   const done = ui.justDone === s.id;
-  let nSets = 0, vol = 0; for (const en of s.entries) for (const x of en.sets) if (x.type !== 'w') { nSets++; if (typeof x.kg === 'number' && typeof x.reps === 'number') vol += x.kg * x.reps; }
+  let nSets = 0, vol = 0; for (const en of s.entries) for (const x of en.sets) if (x.type !== 'w') { nSets++; vol += setVol(c, en, x); }
   $app.innerHTML = `${topBar(esc(sessTitle(s, c)), { back: done ? 0 : 1, right: `<button class="ib" id="sm">⋯</button>` })}<main>
   ${done ? `<div class="card" style="border-color:var(--ok)"><div style="font-weight:800;font-size:18px">Trening zapisany 💪</div>
     <div class="row" style="margin:10px 0"><div class="stat"><b>${s.dur || 0} min</b><span class="tiny muted">czas</span></div><div class="stat"><b>${nSets}</b><span class="tiny muted">serie robocze</span></div><div class="stat"><b>${fmtNum(Math.round(vol))} kg</b><span class="tiny muted">objętość</span></div></div>
@@ -881,8 +894,17 @@ function renderExercise(c, exId) {
     const xy = pts.map((v, i) => [10 + i * (W - 20) / (pts.length - 1), H - 12 - (v - mn) / rg * (H - 30)]);
     chart = `<div class="card"><div class="small muted">Najcięższa seria (kg) · ${pts.length} treningów</div><svg class="spark" viewBox="0 0 ${W} ${H}"><polyline fill="none" stroke="#3d8bfd" stroke-width="2.5" points="${xy.map(p => p.join(',')).join(' ')}"/>${xy.map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="3" fill="#3d8bfd"/>`).join('')}<text x="4" y="12" fill="#8b93a3" font-size="11">${fmtNum(mx)} kg</text><text x="4" y="${H - 1}" fill="#8b93a3" font-size="11">${fmtNum(mn)} kg</text></svg></div>`;
   }
+  const vm = volMult(ex.name), auto = volMultAuto(ex.name), own = DB.volMult && DB.volMult[fold(ex.name)];
   $app.innerHTML = `${topBar(esc(ex.name), { back: 1 })}<main>${chart}
+  <div class="card row" id="vmx" style="cursor:pointer"><div class="grow"><div class="small"><b>Objętość liczona ×${vm}</b> ${own ? '<span class="tiny muted">(ustawione ręcznie)</span>' : '<span class="tiny muted">(automatycznie)</span>'}</div><div class="tiny muted">${vm === 1 ? 'ciężar × powtórzenia' : vm === 2 ? 'ciężar wpisany na jedną rękę / stronę – liczone podwójnie' : 'dwie ręce i dwie strony'}</div></div><span class="muted">zmień ›</span></div>
   ${rows.map(r => `<div class="card" onclick="go('#/c/${c.id}/s/${r.s.id}')"><div class="tiny muted">${sessWhen(r.s, c)} · ${esc(sessTitle(r.s, c))}</div><div class="small" style="margin-top:4px">${r.en.sets.map(setText).join('<span class="muted"> · </span>')}</div></div>`).join('') || '<div class="empty">Brak historii</div>'}</main>`;
+  document.getElementById('vmx').onclick = () => {
+    const set = v => { DB.volMult = DB.volMult || {}; if (v) DB.volMult[fold(ex.name)] = v; else delete DB.volMult[fold(ex.name)]; save(); renderExercise(c, exId); toast('Zapisano – dotyczy wszystkich podopiecznych'); };
+    menu([{ label: `Automatycznie (×${auto})`, icon: '🤖', fn: () => set(0) },
+      { label: '×1 – sztanga, maszyna, jeden ciężar oburącz', icon: '1️⃣', fn: () => set(1) },
+      { label: '×2 – hantle na rękę albo jedna strona', icon: '2️⃣', fn: () => set(2) },
+      { label: '×4 – hantle na rękę i obie strony', icon: '4️⃣', fn: () => set(4) }]);
+  };
 }
 
 // ------------------------------------------------------------------ do sprawdzenia
