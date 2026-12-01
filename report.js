@@ -27,7 +27,7 @@ const Report = (() => {
     const title = s.members && s.members.length > 1 ? 'Trening wspólny' : (p ? p.name : 'Trening');
     const when = s.date ? new Date(s.date).toLocaleDateString('pl-PL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) : '';
     let nSets = 0, vol = 0, reps = 0;
-    for (const en of s.entries) for (const x of en.sets) if (x.type !== 'w') { nSets++; if (typeof x.reps === 'number') reps += x.reps; if (typeof x.kg === 'number' && typeof x.reps === 'number') vol += x.kg * x.reps; }
+    for (const en of s.entries) for (const x of en.sets) if (x.type !== 'w') { nSets++; if (typeof x.reps === 'number') reps += x.reps; vol += setVol(c, en, x); }
     blocks.push({ h: 250, draw: (g, y) => {
       g.fillStyle = C.accent; g.fillRect(0, y, W, 10);
       g.fillStyle = C.muted; g.font = F(600, 26); g.fillText('RAPORT Z TRENINGU', M, y + 70);

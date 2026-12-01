@@ -370,7 +370,7 @@ function weekReport(mon) {
   const longest = sp => acts.filter(a => a.sport === sp).sort((a, b) => (b.dist || b.dur) - (a.dist || a.dur))[0];
   // siła z aplikacji / Hevy
   const c = selfClient(); const ses = c ? c.sessions.filter(s => !s.live && s.date && s.date.slice(0, 10) >= mon && s.date.slice(0, 10) <= days[6]) : [];
-  let sets = 0, ton = 0; for (const s of ses) for (const en of s.entries) for (const x of en.sets) if (x.type !== 'w') { sets++; if (x.kg && x.reps) ton += x.kg * x.reps; }
+  let sets = 0, ton = 0; for (const s of ses) for (const en of s.entries) for (const x of en.sets) if (x.type !== 'w') { sets++; ton += setVol(c, en, x); }
   const prs = [];
   if (c) { const before = {}; for (const s of c.sessions) { if (!s.date || s.date.slice(0, 10) >= mon) continue; for (const en of s.entries) { const k = norm(exName(c, en.exId)); for (const x of en.sets) if (x.type !== 'w' && x.kg) before[k] = Math.max(before[k] || 0, x.kg); } }
     for (const s of ses) for (const en of s.entries) { const k = norm(exName(c, en.exId)); const top = Math.max(0, ...en.sets.filter(x => x.type !== 'w' && x.kg).map(x => x.kg)); if (top && before[k] && top > before[k] && !prs.some(p => p.k === k)) prs.push({ k, name: exName(c, en.exId), kg: top, was: before[k] }); } }
