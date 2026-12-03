@@ -437,7 +437,7 @@ function renderHome() {
   ${list.map(c => { const a = ambCount(c); return `<button class="card row" style="width:100%;text-align:left" onclick="go('#/c/${c.id}')">
     <div class="av" style="background:${colorFor(c.name)}">${esc(initials(c.name))}</div>
     <div class="grow"><div style="font-weight:700" class="ell">${esc(c.name)}</div>
-    <div class="small muted ell">${c.plans.length} ${c.plans.length === 1 ? 'plan' : 'planów'} · ${lastActivity(c)}</div></div>
+    <div class="small muted ell">${(() => { const r = (c.members || []).length >= 2 ? null : rotation(c, null); return r ? `<span style="color:var(--accent)">dziś: ${esc(shortPlan(r.next.name))}</span> · ` : ''; })()}${c.plans.length} ${c.plans.length === 1 ? 'plan' : 'planów'} · ${lastActivity(c)}</div></div>
     ${a ? `<span class="chip warn">${a}</span>` : ''}<span class="muted">›</span></button>`; }).join('') || `<div class="empty">Brak podopiecznych</div>`}
   ${arch.length ? `<details class="card"><summary>Archiwum (${arch.length})</summary>${arch.map(c => `<div class="list-i" onclick="go('#/c/${c.id}')"><div class="grow">${esc(c.name)}</div><span class="muted">›</span></div>`).join('')}</details>` : ''}
   ${backupNag()}
@@ -504,6 +504,39 @@ function renderClient(c) {
   ]);
   bindClientTab(c, t);
 }
+
+// ------------------------------------------------------------------ rotacja planów (A/B/C…): który trening teraz?
+function planOfSession(s, member) { if (s.planIds && member && s.planIds[member]) return s.planIds[member]; if (!member || !s.member || s.member === member || (s.members || []).includes(member)) return s.planId; return null; }
+function rotation(c, member) {
+  const act = c.plans.filter(p => !p.archived && p.exercises.length && (!member || !p.member || p.member === member));
+  if (act.length < 2) return null;
+  const ses = sortedSessions(c).filter(s => !s.live);
+  const lastIdx = {}, seq = [];
+  ses.forEach((s, i) => { const pid = planOfSession(s, member); if (pid && act.some(p => p.id === pid)) { if (lastIdx[pid] == null) lastIdx[pid] = i; if (seq.length < 8) seq.push(pid); } });
+  const ord = (a, b) => a.name.localeCompare(b.name, 'pl', { numeric: true });
+  // w rotacji są plany z ostatnich 8 treningów + nowe (jeszcze nierobione); stare fazy, dawno nieużywane, pomijamy
+  const everDone = new Set(ses.map(s => planOfSession(s, member)));
+  const cand = act.filter(p => seq.includes(p.id) || !everDone.has(p.id));
+  if (cand.length < 2) return null;
+  act.splice(0, act.length, ...cand);
+  // następny = plan robiony najdawniej (nigdy nie robiony – najpierw), remis wg nazwy
+  const sorted = act.slice().sort((a, b) => ((lastIdx[b.id] ?? 1e9) - (lastIdx[a.id] ?? 1e9)) || ord(a, b));
+  const next = sorted[0], last = seq.length ? plan(c, seq[0]) : null;
+  const lastS = ses.find(s => planOfSession(s, member) === (last && last.id));
+  return { next, last, lastS, seq: seq.map(id => plan(c, id)).filter(Boolean).reverse(), plans: act.slice().sort(ord) };
+}
+function nextPlanCard(c) {
+  const who = (c.members || []).length >= 2 ? c.members : [null];
+  const rows = who.map(m => { const r = rotation(c, m); if (!r) return '';
+    const seq = r.seq.slice(-5).map(p => `<span class="chip" style="height:22px;font-size:11px">${esc(shortPlan(p.name))}</span>`).join('<span class="tiny muted">→</span>');
+    return `<div style="margin-top:${m && m !== who[0] ? 12 : 0}px">${m ? `<div class="tiny" style="color:${memberColor(c, m)};font-weight:700">${esc(m)}</div>` : ''}
+      <div class="row"><div class="grow"><div class="tiny muted">DZIŚ KOLEJ NA</div><div style="font-weight:800;font-size:17px">${esc(r.next.name)}</div>
+      <div class="tiny muted">${r.last ? `ostatnio: ${esc(r.last.name)}${r.lastS ? ' · ' + sessWhen(r.lastS, c) : ''}` : 'jeszcze bez treningów'}</div>
+      ${seq ? `<div class="row" style="gap:4px;margin-top:6px;flex-wrap:wrap">${seq}<span class="tiny muted">→</span><span class="chip blue" style="height:22px;font-size:11px">${esc(shortPlan(r.next.name))} ?</span></div>` : ''}</div>
+      ${(c.members || []).length >= 2 ? '' : `<button class="btn p sm" onclick="startWorkout('${c.id}','${r.next.id}')">▶ Start</button>`}</div></div>`; }).filter(Boolean);
+  return rows.length ? `<div class="card" style="border-color:var(--accent)">${rows.join('')}</div>` : '';
+}
+function shortPlan(n) { const m = String(n).match(/(?:^|\s|-)([A-Z])(?:\s*[-–:]|$|\s)/); return m ? m[1] : String(n).length > 12 ? String(n).slice(0, 11) + '…' : n; }
 function planPreview(c, p) {
   const names = p.exercises.map(e => e.name).join(', ');
   const n = c.sessions.filter(s => s.planId === p.id).length;
@@ -515,8 +548,8 @@ function planPreview(c, p) {
 function clientPlans(c) {
   if (!c.plans.length) return `<div class="empty">Brak planów. Dodaj pierwszy przyciskiem ＋</div>`;
   const active = c.plans.filter(p => !p.archived), old = c.plans.filter(p => p.archived);
-  const grp = (c.members || []).length >= 2 && active.length ? `<button class="btn p w" style="margin-bottom:12px" onclick="startWorkout('${c.id}','${active[0].id}')">👥 Trening wspólny (${c.members.map(esc).join(' + ')})</button>` : '';
-  return grp + active.map(p => planPreview(c, p)).join('') +
+  const grp = (c.members || []).length >= 2 && active.length ? `<button class="btn p w" style="margin-bottom:12px" onclick="startWorkout('${c.id}','${(rotation(c, c.members[0]) || { next: active[0] }).next.id}')">👥 Trening wspólny (${c.members.map(esc).join(' + ')})</button>` : '';
+  return nextPlanCard(c) + grp + active.map(p => planPreview(c, p)).join('') +
     (old.length ? `<details class="card"><summary>Starsze plany (${old.length})</summary>${old.map(p => `<div class="list-i" onclick="go('#/c/${c.id}/p/${p.id}')"><div class="grow">${esc(p.name)}</div><span class="muted">›</span></div>`).join('')}</details>` : '');
 }
 function newPlan(c) {
@@ -658,7 +691,8 @@ function startWorkout(cid, pid) {
 }
 function groupStart(c, p) {
   const plans = c.plans.filter(x => !x.archived);
-  const pick = m => { // domyślny plan dla osoby
+  const pick = m => { // domyślny plan dla osoby: następny w rotacji
+    const r = rotation(c, m); if (r) return r.next.id;
     if (!p.member || p.member === m) return p.id;
     const same = plans.find(x => x.member === m && norm(x.name) === norm(p.name));
     if (same) return same.id;
@@ -684,6 +718,24 @@ function groupStart(c, p) {
   });
 }
 function entryMember(s, en) { return en.member ?? s.member ?? null; }
+// zmiany robione w trakcie treningu, które mogą trafić do planu
+function sessPlan(c, s, en) { const m = entryMember(s, en); return plan(c, s.planIds && m ? s.planIds[m] : s.planId); }
+function findOrMakeEx(c, name) {
+  let ex = null; for (const pl of c.plans) for (const e of pl.exercises) if (!ex && norm(e.name) === norm(name)) ex = e;
+  for (const e of (c.extraEx || [])) if (!ex && norm(e.name) === norm(name)) ex = e;
+  if (!ex) { ex = { id: nid(), name, target: null }; (c.extraEx = c.extraEx || []).push(ex); }
+  return ex;
+}
+function swapInPlan(c, pl, oldId, newName) { // podmiana w planie na tej samej pozycji; stara wersja zostaje w historii
+  if (!pl) return null;
+  const i = pl.exercises.findIndex(e => e.id === oldId); if (i < 0) return null;
+  const old = pl.exercises[i];
+  const ne = { id: nid(), name: newName, mode: undefined, target: old.target, note: old.note, ss: old.ss };
+  const lib = typeof libInfo === 'function' ? libInfo(newName) : null; if (lib && lib.mode) ne.mode = lib.mode;
+  (c.extraEx = c.extraEx || []).push(old);
+  pl.exercises.splice(i, 1, ne);
+  return ne;
+}
 function renderWorkout(c, sid) {
   const s = c.sessions.find(x => x.id === sid); if (!s) return go('#/c/' + c.id);
   const p = plan(c, s.planId);
@@ -779,7 +831,17 @@ function renderWorkout(c, sid) {
   });
   $app.querySelectorAll('[data-add]').forEach(b => b.onclick = () => { const en = s.entries[+b.dataset.add]; const last = en.sets[en.sets.length - 1] || {}; en.sets.push({ kg: last.kg ?? null, reps: last.reps ?? null, done: false, ph: true }); save(); rerender(); });
   $app.querySelectorAll('[data-exm]').forEach(b => b.onclick = () => { const ei = +b.dataset.exm, en = s.entries[ei];
-    menu([{ label: 'Zamień ćwiczenie (tylko dziś)', icon: '↔️', fn: () => prompt2('Zamień na', [{ k: 'name', label: 'Ćwiczenie zastępcze', list: 1, ph: 'np. Rzuty piłką lekarską w bok' }], o => {
+    const pl = sessPlan(c, s, en), inPlan = pl && pl.exercises.some(e => e.id === (en.swapFor || en.exId));
+    menu([...(inPlan ? [{ label: 'Zamień na stałe (też w planie)', icon: '🔄', fn: () => prompt2(`Zamień na stałe w „${pl.name}”`, [{ k: 'name', label: 'Nowe ćwiczenie', list: 1 }], o => {
+            if (!o.name) return;
+            const orig = en.swapFor || en.exId;
+            if (norm(o.name) === norm(exName(c, orig))) return;
+            const ne = swapInPlan(c, pl, orig, o.name); if (!ne) return;
+            en.exId = ne.id; delete en.swapFor; en.mode = ne.mode || en.mode;
+            const prev = prevSets(lastFor(c, ne, s.id, entryMember(s, en)));
+            en.sets = Array.from({ length: Math.max(en.sets.length, 1) }, (_, i) => { const pv = prev[i] || prev[prev.length - 1] || {}; return { kg: pv.kg ?? null, reps: pv.reps ?? null, sec: pv.sec ?? null, done: false, ph: true }; });
+            save(); toast(`Plan „${pl.name}” zaktualizowany`); rerender(); }) }] : []),
+          { label: 'Zamień ćwiczenie (tylko dziś)', icon: '↔️', fn: () => prompt2('Zamień na', [{ k: 'name', label: 'Ćwiczenie zastępcze', list: 1, ph: 'np. Rzuty piłką lekarską w bok' }], o => {
             if (!o.name) return;
             const orig = en.swapFor || en.exId;
             if (norm(o.name) === norm(exName(c, orig))) { en.exId = orig; delete en.swapFor; }
@@ -799,7 +861,8 @@ function renderWorkout(c, sid) {
             return { label: linked ? 'Rozłącz superserię z następnym' : 'Superseria z: ' + exName(c, s.entries[nx].exId), icon: '🔗', fn: () => { if (linked) { s.entries[nx].ss = s.entries[nx + 1] && s.entries[nx + 1].ss === s.entries[nx].ss ? s.entries[nx].ss : null; const old = en.ss; for (let k = nx; k < s.entries.length && s.entries[k].ss === old; k++) s.entries[k].ss = old + 'b'; } else { const id = en.ss || s.entries[nx].ss || 'g' + nid(); en.ss = id; s.entries[nx].ss = id; } save(); rerender(); } }; })(),
           { label: 'Usuń ostatnią serię', icon: '➖', fn: () => { en.sets.pop(); save(); rerender(); } },
           { label: 'Historia ćwiczenia', icon: '📈', fn: () => go(`#/c/${c.id}/e/${en.exId}`) },
-          { label: 'Usuń z tego treningu', icon: '🗑️', danger: 1, fn: () => { s.entries.splice(ei, 1); save(); rerender(); } }].filter(Boolean)); });
+          { label: 'Usuń z tego treningu', icon: '🗑️', danger: 1, fn: () => { s.entries.splice(ei, 1); save(); rerender(); } },
+          ...(inPlan ? [{ label: `Usuń z treningu i z planu „${pl.name}”`, icon: '🗑️', danger: 1, fn: () => confirmBox(`Usunąć „${exName(c, en.exId)}” na stałe z planu „${pl.name}”? Historia zostaje.`, () => { const id = en.swapFor || en.exId; const ix = pl.exercises.findIndex(e => e.id === id); if (ix >= 0) (c.extraEx = c.extraEx || []).push(...pl.exercises.splice(ix, 1)); s.entries.splice(ei, 1); save(); toast('Usunięto z planu'); rerender(); }) }] : [])].filter(Boolean)); });
   document.getElementById('aex').onclick = () => {
     const fields = [{ k: 'name', label: 'Nazwa', list: 1 }, { k: 'mode', label: 'Rodzaj zapisu', type: 'select', options: Object.entries(MODES).map(([k, [l]]) => [k, l]), v: 'kgr' }];
     if (group) fields.push({ k: 'who', label: 'Dla kogo', type: 'select', options: [['all', 'Obie osoby']].concat(s.members.map(m => [m, m])), v: view });
@@ -819,8 +882,27 @@ function renderWorkout(c, sid) {
   };
   document.getElementById('ord').onclick = () => reorderModal('Kolejność i superserie', s.entries.map(en => ({ label: exName(c, en.exId), sub: (group ? entryMember(s, en) + ' · ' : '') + en.sets.length + ' serie', ss: en.ss })), (order, ss) => {
     s.entries = order.map((i, k) => Object.assign(s.entries[i], { ss: ss[k] })); save(); rerender();
+    const plans = [...new Set(s.entries.map(en => sessPlan(c, s, en)).filter(Boolean))];
+    if (plans.length) confirmBox(`Zapisać tę kolejność i superserie także w planie ${plans.map(x => '„' + x.name + '”').join(', ')}?`, () => {
+      for (const pl of plans) {
+        const ids = s.entries.filter(en => sessPlan(c, s, en) === pl).map(en => en.swapFor || en.exId);
+        const inP = ids.map(id => pl.exercises.find(e => e.id === id)).filter(Boolean);
+        const rest = pl.exercises.filter(e => !inP.includes(e));
+        inP.forEach(e => { const en = s.entries.find(x => (x.swapFor || x.exId) === e.id); const g = en && en.ss ? String(en.ss).split('@')[0] : undefined; e.ss = g && s.entries.filter(x => x.ss === en.ss).length > 1 ? g : undefined; });
+        pl.exercises = inP.concat(rest);
+      }
+      save(); toast('Plan zaktualizowany');
+    }, 'Zapisz w planie');
   });
   document.getElementById('fin').onclick = () => {
+    const swaps = s.entries.filter(en => en.swapFor && !en.swapAsked && en.sets.some(x => x.done || x.kg != null || x.reps != null)).map(en => ({ en, pl: sessPlan(c, s, en) })).filter(x => x.pl && x.pl.exercises.some(e => e.id === x.en.swapFor));
+    if (swaps.length) return modal(`<h3>Zamiany w tym treningu</h3><p class="small muted">Zostawić je w planie na kolejne treningi?</p>
+      ${swaps.map((x, i) => `<label class="list-i"><input type="checkbox" data-sw="${i}" checked style="width:22px;height:22px"><div class="grow"><div class="small"><s class="muted">${esc(exName(c, x.en.swapFor))}</s> → <b>${esc(exName(c, x.en.exId))}</b></div><div class="tiny muted">${esc(x.pl.name)}${x.en.member && group ? ' · ' + esc(x.en.member) : ''}</div></div></label>`).join('')}
+      <div class="row"><button class="btn grow" data-n>Tylko dziś</button><button class="btn p grow" data-y>Zapisz w planie</button></div>`, (m, close) => {
+      const go2 = keep => { swaps.forEach((x, i) => { x.en.swapAsked = 1; if (keep && m.querySelector(`[data-sw="${i}"]`).checked) { const ne = swapInPlan(c, x.pl, x.en.swapFor, exName(c, x.en.exId)); if (ne) { x.en.exId = ne.id; delete x.en.swapFor; } } }); close(); save(); document.getElementById('fin').click(); };
+      m.querySelector('[data-n]').onclick = () => go2(false); m.querySelector('[data-y]').onclick = () => go2(true);
+    });
+    for (const en of s.entries) delete en.swapAsked;
     for (const en of s.entries) en.sets = en.sets.filter(x => !(x.ph && !x.done) && (x.kg != null || x.reps != null || x.sec != null || x.done));
     for (const en of s.entries) for (const x of en.sets) delete x.ph;
     s.entries = s.entries.filter(en => en.sets.length || en.note);
