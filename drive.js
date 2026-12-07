@@ -291,5 +291,7 @@ const Drive = (() => {
       <div class="small" style="margin-top:4px">Ostatni zapis na Dysku: ${ago(st.lastSync)} temu.${off ? ' Wyślę, gdy wróci zasięg.' : ' Dane są tylko na tym telefonie.'}</div>
       ${off ? '' : `<button class="btn p w" style="margin-top:8px">🔑 Zaloguj i zapisz teraz</button>`}</div>`;
   }
-  return { banner, lastSync: () => st.lastSync, handleRedirect, init, connect, syncNow, schedule, icon, settingsCard, bindCard, get connected() { return !!st.connected; } };
+  // dla modułu udostępniania (share.js)
+  const _ = { api, upload, download, folderId, token: (i, a) => getToken(i, a), tokenOk, email: () => st.email, fetchEmail, CLIENT_ID, API, UP };
+  return { _, banner, lastSync: () => st.lastSync, handleRedirect, init, connect, syncNow, schedule, icon, settingsCard, bindCard, get connected() { return !!st.connected; } };
 })();
