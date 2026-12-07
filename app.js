@@ -16,7 +16,7 @@ function save(now) {
   clearTimeout(saveT);
   if (DB) DB.savedAt = new Date().toISOString();
   const f = () => {
-    try { localStorage.setItem(KEY, JSON.stringify(DB)); Drive.schedule(); }
+    try { localStorage.setItem(KEY, JSON.stringify(DB)); Drive.schedule(); Share.schedule(); }
     catch (e) { toast('Brak miejsca w pamięci – zrób eksport kopii!'); }
   };
   now ? f() : (saveT = setTimeout(f, 250));
@@ -64,19 +64,28 @@ function totalAmb() { return DB ? DB.clients.reduce((a, c) => a + ambCount(c), 0
 function exById(c, id) { for (const p of c.plans) for (const e of p.exercises) if (e.id === id) return e; for (const e of (c.extraEx || [])) if (e.id === id) return e; return null; }
 function exName(c, id) { const e = exById(c, id); return e ? e.name : '?'; }
 function cleanSet(x) { return !x.note && !x.text && (x.kg != null || x.reps != null || !!x.sec); }
-function lastFor(c, ex, skipSid, member, any) { // ostatnie wykonanie ćwiczenia dla osoby; domyślnie pomija zamiany/dopiski z Excela
-  const n = norm(ex.name);
+// trening deloadowy: ręcznie oznaczony albo (mój trening) wypadający w tygodniu deloadu z kalendarza – jego ciężarów nie podpowiadamy
+function isDeload(c, s) {
+  if (s.deload === false) return false;
+  if (s.deload) return true;
+  return !!(c.self && s.date && typeof weekInfo === 'function' && DB.cal && (weekInfo(s.date.slice(0, 10)) || {}).deload);
+}
+function lastFor(c, ex, skipSid, member, any) { // ostatnie wykonanie ćwiczenia dla osoby; pomija zamiany/dopiski z Excela i treningi deloadowe
+  const n = norm(ex.name); let fallback = null;
   for (const s of sortedSessions(c)) {
     if (s.id === skipSid || s.live) continue;
     for (const en of s.entries) {
       const m = en.member ?? s.member ?? null;
       if (member && m && m !== member) continue;
       if (en.exId === ex.id || norm(exName(c, en.exId)) === n) {
-        if (any ? en.sets.some(x => x.kg != null || x.reps != null || x.sec || x.raw) : en.sets.some(cleanSet)) return { s, en };
+        if (any ? en.sets.some(x => x.kg != null || x.reps != null || x.sec || x.raw) : en.sets.some(cleanSet)) {
+          if (!any && isDeload(c, s)) { if (!fallback) fallback = { s, en }; continue; }
+          return { s, en };
+        }
       }
     }
   }
-  return null;
+  return fallback;
 }
 function prevSets(l) { return l ? l.en.sets.filter(cleanSet) : []; }
 // rodzaje zapisu ćwiczenia
@@ -286,9 +295,15 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-act="back"]'); if (b) { history.length > 1 ? history.back() : go('#/'); }
 });
 function render() {
-  if (!DB) return renderWelcome();
   const h = (location.hash || '#/').slice(1).split('/').filter(Boolean).map(decodeURIComponent);
+  if (h[0] === 'join') { window.scrollTo(0, 0); return Share.renderJoin(h[1], h[2] || ''); }
+  if (!DB) return renderWelcome();
   window.scrollTo(0, 0);
+  if (Share.isClient()) { // tryb podopiecznego: tylko jego plan
+    const me = DB.clients[0];
+    if (h[0] === 'settings') return renderClientSettings();
+    if (h[0] !== 'c' || h[1] !== me.id) return go('#/c/' + me.id);
+  }
   if (!h.length) return renderHome();
   if (h[0] === 'review') return renderReview();
   if (h[0] === 'settings') return renderSettings();
@@ -433,12 +448,12 @@ function renderHome() {
   const arch = DB.clients.filter(c => c.archived);
   $app.innerHTML = `${topBar('Podopieczni', { right: `${Drive.icon()}<button class="ib" onclick="go('#/review')" aria-label="Do sprawdzenia">⚠️${amb ? `<span class="dot">${amb}</span>` : ''}</button><button class="ib" onclick="go('#/cal')" aria-label="Kalendarz">📅</button><button class="ib" onclick="go('#/settings')" aria-label="Ustawienia">⚙️</button>` })}
   <main><input class="search" id="q" placeholder="Szukaj podopiecznego…" value="${esc(ui.search)}">
-  ${q ? '' : Drive.banner() + selfHomeCard() + measureReminderCard()}
+  ${q ? '' : Drive.banner() + Share.bar() + selfHomeCard() + measureReminderCard()}
   ${list.map(c => { const a = ambCount(c); return `<button class="card row" style="width:100%;text-align:left" onclick="go('#/c/${c.id}')">
     <div class="av" style="background:${colorFor(c.name)}">${esc(initials(c.name))}</div>
     <div class="grow"><div style="font-weight:700" class="ell">${esc(c.name)}</div>
     <div class="small muted ell">${(() => { const r = (c.members || []).length >= 2 ? null : rotation(c, null); return r ? `<span style="color:var(--accent)">dziś: ${esc(shortPlan(r.next.name))}</span> · ` : ''; })()}${c.plans.length} ${c.plans.length === 1 ? 'plan' : 'planów'} · ${lastActivity(c)}</div></div>
-    ${a ? `<span class="chip warn">${a}</span>` : ''}<span class="muted">›</span></button>`; }).join('') || `<div class="empty">Brak podopiecznych</div>`}
+    ${Share.clientBadge(c)}${a ? `<span class="chip warn">${a}</span>` : ''}<span class="muted">›</span></button>`; }).join('') || `<div class="empty">Brak podopiecznych</div>`}
   ${arch.length ? `<details class="card"><summary>Archiwum (${arch.length})</summary>${arch.map(c => `<div class="list-i" onclick="go('#/c/${c.id}')"><div class="grow">${esc(c.name)}</div><span class="muted">›</span></div>`).join('')}</details>` : ''}
   ${backupNag()}
   </main><button class="fab" id="add" aria-label="Dodaj">＋</button>`;
@@ -479,7 +494,9 @@ function hevyExport(c, plans) {
 // ------------------------------------------------------------------ podopieczny
 const CTABS = [['profil', 'Profil'], ['plany', 'Plany'], ['historia', 'Historia'], ['rozgrzewka', 'Rozgrzewka'], ['notatki', 'Notatki'], ['arkusz', 'Arkusz']];
 function renderClient(c) {
-  const t = ui.tab[c.id] || 'plany';
+  const cm = Share.isClient();
+  let t = ui.tab[c.id] || 'plany';
+  if (cm && !['plany', 'historia', 'rozgrzewka'].includes(t)) t = 'plany';
   const a = ambCount(c);
   let body = '';
   if (t === 'profil') body = clientProfile(c);
@@ -489,14 +506,22 @@ function renderClient(c) {
   if (t === 'notatki') body = clientNotes(c);
   if (t === 'arkusz') body = clientSheet(c);
   const stats = `<div class="row" style="margin-bottom:12px"><div class="stat"><b>${c.plans.length}</b><span class="tiny muted">plany</span></div><div class="stat"><b>${c.sessions.length}</b><span class="tiny muted">treningi</span></div><div class="stat" ${a ? `onclick="ui.reviewClient='${c.id}';go('#/review')"` : ''}><b class="${a ? 'hl' : ''}">${a}</b><span class="tiny muted">do sprawdzenia</span></div></div>`;
-  $app.innerHTML = `${topBar(esc(c.name), { back: 1, right: `<button class="ib" id="cm">⋯</button>` })}<main>
+  const tabs = cm ? CTABS.filter(([k]) => ['plany', 'historia', 'rozgrzewka'].includes(k)) : CTABS;
+  const inbox = !cm && c.share && c.share.inbox ? c.share.inbox.length - (c.share.seen || 0) : 0;
+  $app.innerHTML = `${topBar(esc(c.name), { back: cm ? 0 : 1, right: cm ? `<button class="ib" onclick="go('#/settings')" aria-label="Ustawienia">⚙️</button>` : `${c.share && c.share.fileId ? `<button class="ib" id="shr" aria-label="Udostępnianie">🔗</button>` : ''}<button class="ib" id="cm">⋯</button>` })}<main>
+  ${cm ? Share.bar() : ''}
+  ${inbox ? `<div class="card" style="border-color:var(--accent)" id="cin"><b>🔔 ${inbox} ${inbox === 1 ? 'zmiana' : 'zmiany'} od podopiecznego</b><div class="small" style="margin-top:4px">${c.share.inbox.slice(-inbox).slice(-3).map(x => esc(x.text)).join('<br>')}</div><div class="tiny muted" style="margin-top:4px">Dotknij, aby zobaczyć wszystkie</div></div>` : ''}
   ${c.members && c.members.length ? `<div style="margin-bottom:10px">${c.members.map(m => `<span class="chip blue">${esc(m)}</span>`).join(' ')}</div>` : ''}
-  ${stats}
-  <div class="tabs">${CTABS.map(([k, l]) => `<button class="tab ${k === t ? 'on' : ''}" data-t="${k}">${l}</button>`).join('')}</div>
+  ${cm ? '' : stats}
+  <div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${k === t ? 'on' : ''}" data-t="${k}">${l}</button>`).join('')}</div>
   ${body}</main>${t === 'plany' ? `<button class="fab" id="np" aria-label="Nowy plan">＋</button>` : ''}`;
   $app.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { ui.tab[c.id] = b.dataset.t; saveUi(); renderClient(c); });
   const np = document.getElementById('np'); if (np) np.onclick = () => newPlan(c);
+  const cin = document.getElementById('cin'); if (cin) cin.onclick = () => Share.inboxUi(c);
+  const shr = document.getElementById('shr'); if (shr) shr.onclick = () => Share.manageUi(c);
+  if (cm) return bindClientTab(c, t);
   document.getElementById('cm').onclick = () => menu([
+    { label: c.share && c.share.fileId ? 'Udostępnianie podopiecznemu' : 'Udostępnij podopiecznemu (Dysk)', icon: '🔗', fn: () => Share.shareUi(c) },
     { label: 'Zmień nazwę', icon: '✏️', fn: () => prompt2('Nazwa', [{ k: 'n', label: 'Imię i nazwisko', v: c.name }, { k: 'm', label: 'Osoby w grupie (po przecinku)', v: (c.members || []).join(', ') }], o => { if (o.n) c.name = o.n; c.members = o.m ? o.m.split(',').map(s => s.trim()).filter(Boolean) : []; save(); renderClient(c); }) },
     { label: 'Aktywne plany do Hevy (kopiuj dla Claude)', icon: '📤', fn: () => { const ps = c.plans.filter(p => !p.archived && p.exercises.length); ps.length ? hevyExport(c, ps) : toast('Brak aktywnych planów'); } },
     { label: c.archived ? 'Przywróć z archiwum' : 'Przenieś do archiwum', icon: '🗄️', fn: () => { c.archived = !c.archived; save(); renderClient(c); } },
@@ -934,6 +959,7 @@ function renderSession(c, sid) {
   const done = ui.justDone === s.id;
   let nSets = 0, vol = 0; for (const en of s.entries) for (const x of en.sets) if (x.type !== 'w') { nSets++; vol += setVol(c, en, x); }
   $app.innerHTML = `${topBar(esc(sessTitle(s, c)), { back: done ? 0 : 1, right: `<button class="ib" id="sm">⋯</button>` })}<main>
+  ${isDeload(c, s) ? `<div class="card small" style="border-color:var(--warn);background:rgba(245,158,11,.08)">🟡 <b>Trening deloadowy</b> – jego ciężary nie będą podpowiadane jako „poprzednio”.</div>` : ''}
   ${done ? `<div class="card" style="border-color:var(--ok)"><div style="font-weight:800;font-size:18px">Trening zapisany 💪</div>
     <div class="row" style="margin:10px 0"><div class="stat"><b>${s.dur || 0} min</b><span class="tiny muted">czas</span></div><div class="stat"><b>${nSets}</b><span class="tiny muted">serie robocze</span></div><div class="stat"><b>${fmtNum(Math.round(vol))} kg</b><span class="tiny muted">objętość</span></div></div>
     <button class="btn ok w" id="rep" style="margin-bottom:8px">📤 Wyślij raport podopiecznemu</button>
@@ -952,6 +978,7 @@ function renderSession(c, sid) {
   document.getElementById('sm').onclick = () => menu([
     { label: 'Raport PDF / obrazek', icon: '📤', fn: () => Report.menuFor(c, s) },
     { label: 'Edytuj serie', icon: '✏️', fn: () => go(`#/c/${c.id}/w/${s.id}`) },
+    { label: isDeload(c, s) ? 'To nie był deload (podpowiadaj te ciężary)' : 'Oznacz jako deload (nie podpowiadaj ciężarów)', icon: '🟡', fn: () => { s.deload = !isDeload(c, s); save(); renderSession(c, sid); } },
     { label: 'Ustaw datę', icon: '📅', fn: () => prompt2('Data treningu', [{ k: 'd', label: 'Data (RRRR-MM-DD)', v: (s.date || new Date().toISOString()).slice(0, 10) }], o => { if (/^\d{4}-\d{2}-\d{2}$/.test(o.d)) { s.date = new Date(o.d + 'T12:00:00').toISOString(); save(); renderSession(c, sid); } else toast('Zły format daty'); }) },
     { label: 'Usuń trening', icon: '🗑️', danger: 1, fn: () => confirmBox('Usunąć ten trening?', () => { c.sessions = c.sessions.filter(x => x !== s); save(); history.back(); }) },
   ]);
@@ -1074,6 +1101,8 @@ function renderSettings() {
   <button class="btn p w" onclick="exportData()">Eksportuj kopię (.json)</button><div style="height:8px"></div>
   <button class="btn w" onclick="pickImport()">Wczytaj plik z danymi / kopię</button></div>
   <div class="card"><b>⏱ Przerwa między seriami</b><div class="row" style="margin-top:8px">${[60, 90, 120, 180].map(v => `<button class="btn sm grow ${ui.restSec === v ? 'p' : ''}" data-rest="${v}">${v}s</button>`).join('')}</div></div>
+  <div class="card"><b>🔗 Udostępnianie podopiecznym</b><p class="small muted">Podopieczny dostaje link, loguje się Google i trenuje w aplikacji; dane zapisują się w pliku na Twoim Dysku (Trener/Podopieczni). Potrzebny jednorazowo klucz API Google (Picker).</p>
+  <div class="small" style="margin-bottom:8px">${DB.pickerKey ? '✅ Klucz API zapisany' : '⚠️ Brak klucza API'}</div><button class="btn sm w" onclick="Share.keyUi(()=>renderSettings())">${DB.pickerKey ? 'Zmień klucz API' : 'Wpisz klucz API'}</button></div>
   <div class="card"><b>🏃 Mój trening</b><p class="small muted">Twój profil „Ja”, kalendarz, historia z Hevy i dane z Garmina.${DB.garmin && DB.garmin.to ? ' Garmin wczytany do ' + fmtDate(DB.garmin.to) + '.' : ''}</p>
   <div class="row" style="flex-wrap:wrap;gap:8px"><button class="btn sm grow" onclick="go('#/cal')">📅 Kalendarz</button><button class="btn sm grow" onclick="hevyImportUi()">📥 Hevy (CSV)</button><button class="btn sm grow" onclick="garminImportUi()">⌚ Plik Garmin</button></div></div>
   <div class="card"><b>📏 Przypomnienie o pomiarach</b><div class="tiny muted">Licząc od ostatniego pomiaru danej osoby</div><div class="row" style="margin-top:8px">${[[30, '1 mies.'], [42, '6 tyg.'], [60, '2 mies.'], [90, '3 mies.']].map(([v, l]) => `<button class="btn sm grow ${measureEvery() === v ? 'p' : ''}" data-mev="${v}">${l}</button>`).join('')}</div></div>
@@ -1087,6 +1116,20 @@ function renderSettings() {
   if (deferredInstall) { const i = document.getElementById('inst'); i.innerHTML = `<button class="btn p w" style="margin-bottom:10px">📲 Zainstaluj aplikację</button>`; i.firstChild.onclick = () => { deferredInstall.prompt(); deferredInstall = null; }; }
 }
 
+function renderClientSettings() {
+  const c = DB.clients[0], em = Drive._.email();
+  $app.innerHTML = `${topBar('Ustawienia', { back: 1 })}<main>
+  <div class="card"><b>☁️ Połączenie z trenerem</b><div class="tiny muted">${em ? esc(em) : 'konto Google'}</div>${Share.bar()}
+  <button class="btn p w" onclick="Share.syncNow()">🔄 Synchronizuj teraz</button></div>
+  <div class="card"><b>⏱️ Przerwa między seriami</b><div class="row" style="margin-top:8px;flex-wrap:wrap">${[60, 90, 120, 180].map(v => `<button class="btn sm grow ${ui.restSec === v ? 'p' : ''}" data-rest="${v}">${v} s</button>`).join('')}</div></div>
+  <div class="card small muted">Twoje treningi zapisują się na telefonie i w pliku trenera na jego Dysku Google. Aplikacja nie ma dostępu do innych Twoich plików.</div>
+  <div id="inst"></div>
+  <button class="btn w danger" id="leave">Odłącz ten telefon</button></main>`;
+  $app.querySelectorAll('[data-rest]').forEach(b => b.onclick = () => { ui.restSec = +b.dataset.rest; saveUi(); renderClientSettings(); });
+  document.getElementById('leave').onclick = () => confirmBox('Odłączyć telefon? Dane zostaną u trenera; z tego telefonu zostaną usunięte.', async () => { try { await Share.syncNow(); } catch (e) {} localStorage.removeItem(KEY); DB = null; render(); }, 'Odłącz');
+  if (deferredInstall) { const i = document.getElementById('inst'); i.innerHTML = `<button class="btn p w" style="margin-bottom:10px">📲 Zainstaluj aplikację</button>`; i.firstChild.onclick = () => { deferredInstall.prompt(); deferredInstall = null; }; }
+}
+
 // ------------------------------------------------------------------ start
 let deferredInstall = null;
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredInstall = e; });
@@ -1096,3 +1139,4 @@ Drive.handleRedirect();
 load();
 render();
 Drive.init();
+Share.init();
