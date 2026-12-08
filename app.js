@@ -1105,6 +1105,7 @@ function renderSettings() {
   <div class="small" style="margin-bottom:8px">${DB.pickerKey ? '✅ Klucz API zapisany' : '⚠️ Brak klucza API'}</div><button class="btn sm w" onclick="Share.keyUi(()=>renderSettings())">${DB.pickerKey ? 'Zmień klucz API' : 'Wpisz klucz API'}</button></div>
   <div class="card"><b>🏃 Mój trening</b><p class="small muted">Twój profil „Ja”, kalendarz, historia z Hevy i dane z Garmina.${DB.garmin && DB.garmin.to ? ' Garmin wczytany do ' + fmtDate(DB.garmin.to) + '.' : ''}</p>
   <div class="row" style="flex-wrap:wrap;gap:8px"><button class="btn sm grow" onclick="go('#/cal')">📅 Kalendarz</button><button class="btn sm grow" onclick="hevyImportUi()">📥 Hevy (CSV)</button><button class="btn sm grow" onclick="garminImportUi()">⌚ Plik Garmin</button></div></div>
+  ${GSync.card()}
   <div class="card"><b>📏 Przypomnienie o pomiarach</b><div class="tiny muted">Licząc od ostatniego pomiaru danej osoby</div><div class="row" style="margin-top:8px">${[[30, '1 mies.'], [42, '6 tyg.'], [60, '2 mies.'], [90, '3 mies.']].map(([v, l]) => `<button class="btn sm grow ${measureEvery() === v ? 'p' : ''}" data-mev="${v}">${l}</button>`).join('')}</div></div>
   <div class="card small muted">Źródła bazy ćwiczeń: ilustracje – Exercise data by <a href="https://repdb.co" target="_blank" rel="noopener">RepDB (repdb.co)</a>; zdjęcia – free-exercise-db (domena publiczna).</div>
   <div class="card small muted">Podopiecznych: ${DB.clients.length} · rozmiar danych: ${(size / 1024).toFixed(0)} KB${DB.importedAt ? ' · import z Excela: ' + fmtDate(DB.importedAt) : ''}</div>
@@ -1140,3 +1141,4 @@ load();
 render();
 Drive.init();
 Share.init();
+GSync.init();
