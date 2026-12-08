@@ -1138,6 +1138,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.se
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 Drive.handleRedirect();
 load();
+if (Migrate.run()) save(true);
 render();
 Drive.init();
 Share.init();
