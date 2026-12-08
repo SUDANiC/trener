@@ -239,7 +239,8 @@ function exIcon(name, size = 38) {
 let libLoading = null;
 function ensureLib(then) { // doczytaj bazy w tle i odśwież widok
   if (REPDB && EXDB) return;
-  if (!libLoading) libLoading = Promise.allSettled([loadRepdb(), loadExdb()]).then(() => { LIBIDX = null; });
+  if (libLoading === 'done') return; // próbowano, nie udało się (np. brak internetu) – bez odświeżania w kółko, bo ekran się zawieszał
+  if (!libLoading) libLoading = Promise.allSettled([loadRepdb(), loadExdb()]).then(() => { LIBIDX = null; libLoading = 'done'; });
   libLoading.then(() => then && then());
 }
 // kategorie polskiej listy ↔ mięśnie w bazie ze zdjęciami
@@ -310,6 +311,8 @@ function render() {
   if (h[0] === 'unify') return renderUnify();
   if (h[0] === 'cal') return renderCal();
   if (h[0] === 'forma') return renderForm2();
+  if (h[0] === 'szablony') return renderTemplates();
+  if (h[0] === 't' && h[2] === 'edit') return (DB.templates || []).some(t => t.id === h[1]) ? renderPlanEdit(tplClient(), h[1]) : go('#/szablony');
   if (h[0] === 'c') {
     const c = client(h[1]); if (!c) return go('#/');
     if (h.length === 2) return renderClient(c);
@@ -446,7 +449,7 @@ function renderHome() {
   const list = DB.clients.filter(c => !c.archived && !c.self && (!q || norm(c.name).includes(q)))
     .sort((a, b) => a.name.localeCompare(b.name, 'pl'));
   const arch = DB.clients.filter(c => c.archived);
-  $app.innerHTML = `${topBar('Podopieczni', { right: `${Drive.icon()}<button class="ib" onclick="go('#/review')" aria-label="Do sprawdzenia">⚠️${amb ? `<span class="dot">${amb}</span>` : ''}</button><button class="ib" onclick="go('#/cal')" aria-label="Kalendarz">📅</button><button class="ib" onclick="go('#/settings')" aria-label="Ustawienia">⚙️</button>` })}
+  $app.innerHTML = `${topBar('Podopieczni', { right: `${Drive.icon()}<button class="ib" onclick="go('#/review')" aria-label="Do sprawdzenia">⚠️${amb ? `<span class="dot">${amb}</span>` : ''}</button><button class="ib" onclick="go('#/szablony')" aria-label="Szablony planów">📋</button><button class="ib" onclick="go('#/cal')" aria-label="Kalendarz">📅</button><button class="ib" onclick="go('#/settings')" aria-label="Ustawienia">⚙️</button>` })}
   <main><input class="search" id="q" placeholder="Szukaj podopiecznego…" value="${esc(ui.search)}">
   ${q ? '' : Drive.banner() + Share.bar() + selfHomeCard() + measureReminderCard()}
   ${list.map(c => { const a = ambCount(c); return `<button class="card row" style="width:100%;text-align:left" onclick="go('#/c/${c.id}')">
@@ -577,9 +580,25 @@ function clientPlans(c) {
   return nextPlanCard(c) + grp + active.map(p => planPreview(c, p)).join('') +
     (old.length ? `<details class="card"><summary>Starsze plany (${old.length})</summary>${old.map(p => `<div class="list-i" onclick="go('#/c/${c.id}/p/${p.id}')"><div class="grow">${esc(p.name)}</div><span class="muted">›</span></div>`).join('')}</details>` : '');
 }
-function newPlan(c) {
-  prompt2('Nowy plan', [{ k: 'n', label: 'Nazwa planu', v: `Trening ${String.fromCharCode(65 + c.plans.length % 26)}` }, ...(c.members && c.members.length ? [{ k: 'm', label: `Osoba (${c.members.join(' / ')}) – opcjonalnie` }] : [])], o => {
-    const p = { id: nid(), name: o.n || 'Nowy plan', member: o.m || null, exercises: [] };
+// para/grupa bez ustawionych osób, np. „Osoba-W + Osoba-K” → ['Osoba-W', 'Osoba-K']
+function pairGuess(c) {
+  if ((c.members || []).length >= 2) return c.members;
+  const parts = String(c.name || '').split(/\s*(?:\+|&|\/|,|\s+i\s+)\s*/).map(x => x.trim()).filter(Boolean);
+  return parts.length >= 2 ? parts : null;
+}
+function whoField(mem, v) { // pole „Dla kogo” dla pary/grupy
+  return { k: 'm', label: 'Dla kogo jest ten plan', type: 'select', v: v || '', options: [['', mem.length === 2 ? `Oboje (${mem.join(' + ')})` : `Wszyscy (${mem.join(', ')})`]].concat(mem.map(m => [m, 'Tylko ' + m])) };
+}
+function newPlan(c, tplId) {
+  const mem = pairGuess(c) || (c.members || []);
+  const tpls = DB.templates || [];
+  const fields = [{ k: 'n', label: 'Nazwa planu', v: tplId ? (tpls.find(t => t.id === tplId) || {}).name : `Trening ${String.fromCharCode(65 + c.plans.length % 26)}` }];
+  if (mem.length) fields.push(whoField(mem));
+  if (tpls.length) fields.push({ k: 't', label: 'Zacznij od', type: 'select', v: tplId || '', options: [['', 'Pusty plan']].concat(tpls.map(t => [t.id, '📋 Szablon: ' + t.name])) });
+  prompt2('Nowy plan', fields, o => {
+    if (mem.length >= 2 && (c.members || []).length < 2) { c.members = mem.slice(); toast('Ustawiono osoby: ' + mem.join(' + ')); }
+    const t = o.t && tpls.find(x => x.id === o.t);
+    const p = { id: nid(), name: o.n || (t && t.name) || 'Nowy plan', member: o.m || null, exercises: t ? tplExercises(t) : [] };
     c.plans.unshift(p); save(); go(`#/c/${c.id}/p/${p.id}/edit`);
   });
 }
@@ -652,6 +671,7 @@ function renderPlan(c, pid) {
   document.getElementById('pm').onclick = () => menu([
     { label: 'Edytuj plan', icon: '✏️', fn: () => go(`#/c/${c.id}/p/${p.id}/edit`) },
     { label: 'Wyślij do Hevy (kopiuj dla Claude)', icon: '📤', fn: () => hevyExport(c, [p]) },
+    { label: 'Zapisz jako szablon', icon: '📋', fn: () => saveAsTemplate(c, p) },
     { label: 'Duplikuj (nowy blok)', icon: '📄', fn: () => { const np = JSON.parse(JSON.stringify(p)); np.id = nid(); np.name = p.name + ' (kopia)'; np.archived = false; np.exercises.forEach(e => e.id = nid()); c.plans.unshift(np); save(); go(`#/c/${c.id}/p/${np.id}/edit`); } },
     { label: p.archived ? 'Przywróć do aktywnych' : 'Przenieś do starszych planów', icon: '🗄️', fn: () => { p.archived = !p.archived; save(); renderPlan(c, pid); } },
     { label: 'Usuń plan', icon: '🗑️', danger: 1, fn: () => confirmBox(n ? `Plan ma ${n} treningów w historii. Usunąć plan i jego historię?` : 'Usunąć plan?', () => { c.plans = c.plans.filter(x => x !== p); c.sessions = c.sessions.filter(s => s.planId !== p.id); save(); go('#/c/' + c.id); }) },
@@ -660,11 +680,11 @@ function renderPlan(c, pid) {
 function renderPlanEdit(c, pid) {
   const p = plan(c, pid); if (!p) return go('#/c/' + c.id);
   const L = ssLabelsFor(p.exercises.map(e => e.ss));
-  $app.innerHTML = `${topBar('Edycja planu', { back: 1, right: `<button class="btn sm p" data-act="back">Gotowe</button>` })}<main>
-  <label class="field"><span>Nazwa planu</span><input class="inp" id="pn" value="${esc(p.name)}"></label>
-  ${c.members && c.members.length ? `<label class="field"><span>Osoba</span><select class="inp" id="pmb"><option value="">wszyscy</option>${c.members.map(m => `<option ${p.member === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>` : ''}
+  $app.innerHTML = `${topBar(c.tpl ? 'Edycja szablonu' : 'Edycja planu', { back: 1, right: `<button class="btn sm p" data-act="back">Gotowe</button>` })}<main>
+  <label class="field"><span>${c.tpl ? 'Nazwa szablonu' : 'Nazwa planu'}</span><input class="inp" id="pn" value="${esc(p.name)}"></label>
+  ${c.members && c.members.length ? `<label class="field"><span>Dla kogo</span><select class="inp" id="pmb"><option value="">${c.members.length === 2 ? 'Oboje' : 'Wszyscy'}</option>${c.members.map(m => `<option ${p.member === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>` : ''}
   <div class="row" style="margin:18px 2px 8px"><div class="sec grow" style="margin:0">Ćwiczenia</div><button class="btn sm" id="ord">↕️ Kolejność i superserie</button></div>
-  ${p.exercises.map((e, i) => `<div class="card" ${L[i] ? 'style="border-left:4px solid #c084fc"' : ''}><div class="row"><div class="grow"><div style="font-weight:700">${L[i] ? `<span style="color:#c084fc">${L[i]}</span>` : i + 1 + '.'} ${esc(e.name)}</div><div class="tiny muted">${esc(targetText(e.target) || 'bez zakresu')} · ${MODES[exMode(c, e)][0]}${e.note ? ' · 📌 ' + esc(e.note) : ''}</div></div>
+  ${p.exercises.map((e, i) => `<div class="card" ${L[i] ? 'style="border-left:4px solid #c084fc"' : ''}><div class="row"><div class="grow"><div style="font-weight:700">${L[i] ? `<span style="color:#c084fc">${L[i]}</span>` : i + 1 + '.'} ${esc(e.name)}</div><div class="tiny muted">${e.target && e.target.sets > 12 ? '<b class="hl">⚠️ sprawdź liczbę serii</b> · ' : ''}${esc(targetText(e.target) || 'bez zakresu')} · ${MODES[exMode(c, e)][0]}${e.note ? ' · 📌 ' + esc(e.note) : ''}</div></div>
   <button class="ib" data-sw="${i}" title="Zamień na inne">🔄</button><button class="ib" data-ed="${i}">✏️</button><button class="ib" data-del="${i}">🗑️</button></div></div>`).join('')}
   <button class="btn p w" id="ae">＋ Dodaj ćwiczenie</button></main>`;
   document.getElementById('pn').oninput = e => { p.name = e.target.value; save(); };
@@ -692,6 +712,48 @@ function renderPlanEdit(c, pid) {
   });
 }
 
+// ------------------------------------------------------------------ szablony planów (ogólne, niezależne od podopiecznych)
+function tplClient() { return { id: '_tpl', tpl: true, name: 'Szablony', members: [], plans: DB.templates || (DB.templates = []), sessions: [], extraEx: [] }; }
+function tplExercises(t) { return JSON.parse(JSON.stringify(t.exercises || [])).map(e => Object.assign(e, { id: nid() })); }
+function saveAsTemplate(c, p) {
+  prompt2('Zapisz jako szablon', [{ k: 'n', label: 'Nazwa szablonu', v: p.name }, { k: 'd', label: 'Opis (opcjonalnie)', ph: 'np. FBW dla początkujących, 3×/tydz.' }], o => {
+    const ex = p.exercises.map(e => { const x = { id: nid(), name: e.name, mode: exMode(c, e), target: e.target ? { ...e.target } : null }; for (const k of ['note', 'link', 'ss']) if (e[k]) x[k] = e[k]; return x; });
+    (DB.templates = DB.templates || []).unshift({ id: nid(), name: o.n || p.name, desc: o.d || '', exercises: ex, from: c.name + ' · ' + p.name, created: new Date().toISOString() });
+    save(); toast('Zapisano szablon – znajdziesz go pod 📋');
+  });
+}
+function copyTemplateTo(t) {
+  const cs = DB.clients.filter(c => !c.archived).sort((a, b) => a.name.localeCompare(b.name, 'pl'));
+  if (!cs.length) return toast('Brak podopiecznych');
+  modal(`<h3>Kopiuj „${esc(t.name)}” do…</h3><input class="search" id="tq" placeholder="Szukaj…"><div id="tl" style="max-height:55vh;overflow:auto">${cs.map(c => `<div class="list-i" data-c="${c.id}"><div class="grow">${esc(c.self ? c.name + ' (Ja)' : c.name)}</div><span class="muted">›</span></div>`).join('')}</div>`, (m, close) => {
+    const q = m.querySelector('#tq'); q.oninput = () => m.querySelectorAll('[data-c]').forEach(d => d.style.display = norm(d.textContent).includes(norm(q.value)) ? '' : 'none');
+    m.querySelectorAll('[data-c]').forEach(d => d.onclick = () => { close(); const c = client(d.dataset.c); go('#/c/' + c.id); setTimeout(() => newPlan(c, t.id), 50); });
+  });
+}
+function renderTemplates() {
+  const ts = DB.templates || [];
+  $app.innerHTML = `${topBar('Szablony planów', { back: 1 })}<main>
+  <div class="small muted" style="margin-bottom:10px">Ogólne plany do inspiracji i kopiowania. Zapiszesz plan jako szablon w planie podopiecznego: ⋯ → Zapisz jako szablon.</div>
+  ${ts.map(t => `<div class="card"><div class="row"><div class="grow" data-te="${t.id}"><div style="font-weight:700">📋 ${esc(t.name)}</div>${t.desc ? `<div class="small">${esc(t.desc)}</div>` : ''}
+    <div class="small muted" style="display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden">${t.exercises.map(e => esc(e.name) + (targetText(e.target) ? ' <span class="tiny">' + esc(targetText(e.target)) + '</span>' : '')).join(' · ')}</div>
+    <div class="tiny muted" style="margin-top:4px">${t.exercises.length} ćw.${t.from ? ' · z: ' + esc(t.from) : ''}</div></div><button class="ib" data-tm="${t.id}">⋯</button></div>
+    <button class="btn p w" style="margin-top:10px" data-tc="${t.id}">📥 Kopiuj do podopiecznego</button></div>`).join('') || `<div class="empty">Brak szablonów. Dodaj pusty przyciskiem ＋ albo zapisz istniejący plan podopiecznego (⋯ → Zapisz jako szablon).</div>`}
+  </main><button class="fab" id="nt" aria-label="Nowy szablon">＋</button>`;
+  const T = id => ts.find(t => t.id === id);
+  document.getElementById('nt').onclick = () => prompt2('Nowy szablon', [{ k: 'n', label: 'Nazwa szablonu' }, { k: 'd', label: 'Opis (opcjonalnie)' }], o => {
+    const t = { id: nid(), name: o.n || 'Nowy szablon', desc: o.d || '', exercises: [], created: new Date().toISOString() };
+    (DB.templates = DB.templates || []).unshift(t); save(); go('#/t/' + t.id + '/edit');
+  });
+  $app.querySelectorAll('[data-tc]').forEach(b => b.onclick = () => copyTemplateTo(T(b.dataset.tc)));
+  $app.querySelectorAll('[data-te]').forEach(b => b.onclick = () => go('#/t/' + b.dataset.te + '/edit'));
+  $app.querySelectorAll('[data-tm]').forEach(b => b.onclick = () => { const t = T(b.dataset.tm); menu([
+    { label: 'Edytuj ćwiczenia', icon: '✏️', fn: () => go('#/t/' + t.id + '/edit') },
+    { label: 'Zmień nazwę / opis', icon: '🏷️', fn: () => prompt2('Szablon', [{ k: 'n', label: 'Nazwa', v: t.name }, { k: 'd', label: 'Opis', v: t.desc }], o => { if (o.n) t.name = o.n; t.desc = o.d; save(); renderTemplates(); }) },
+    { label: 'Duplikuj', icon: '📄', fn: () => { const n = JSON.parse(JSON.stringify(t)); n.id = nid(); n.name += ' (kopia)'; n.exercises.forEach(e => e.id = nid()); DB.templates.unshift(n); save(); renderTemplates(); } },
+    { label: 'Usuń szablon', icon: '🗑️', danger: 1, fn: () => confirmBox(`Usunąć szablon „${t.name}”? Plany podopiecznych skopiowane z niego zostaną.`, () => { DB.templates = DB.templates.filter(x => x !== t); save(); renderTemplates(); }) },
+  ]); });
+}
+
 // ------------------------------------------------------------------ trening (logowanie)
 const MCOL = ['#3d8bfd', '#e879f9', '#22c55e', '#f59e0b'];
 function memberColor(c, m) { const i = (c.members || []).indexOf(m); return MCOL[(i < 0 ? 0 : i) % MCOL.length]; }
@@ -700,7 +762,8 @@ function buildEntries(c, p, member) {
   return p.exercises.map(e => {
     const l = lastFor(c, e, null, member);
     const all = prevSets(l), warm = all.filter(x => x.type === 'w'), prev = all.filter(x => x.type !== 'w');
-    const n = (e.target && e.target.sets) || (prev.length ? Math.min(prev.length, 6) : 3);
+    const ts = e.target && +e.target.sets; // > 12 serii to prawie na pewno błąd importu (np. 100 powtórzeń wpisane jako serie)
+    const n = ts >= 1 && ts <= 12 ? ts : (prev.length ? Math.min(prev.length, 6) : 3);
     const mk = (pv, type) => { const o = { kg: pv.kg ?? null, reps: pv.reps ?? null, sec: pv.sec ?? null, done: false, ph: true }; if (type) o.type = type; return o; };
     return { exId: e.id, member: member || null, ss: e.ss ? e.ss + '@' + (member || '') : null, mode: e.mode || null, sets: warm.map(w => mk(w, 'w')).concat(Array.from({ length: n }, (_, i) => { const pv = prev[i] || prev[prev.length - 1] || {}; return mk(pv, pv.type && pv.type !== 'w' ? pv.type : null); })) };
   });
