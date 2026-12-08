@@ -1,4 +1,4 @@
-/* Automatyczne dane z Garmina: plik garmin.json na Dysku trenera, który codziennie aktualizuje Claude.
+/* Automatyczne dane z Garmina: arkusz „Trener – Garmin” (lub plik .json) na Dysku trenera, który codziennie aktualizuje Claude.
    Trener raz wskazuje plik w oknie Google (Picker) – to daje aplikacji dostęp tylko do tego pliku.
    Potem aplikacja sama sprawdza, czy plik się zmienił (przy starcie i po powrocie do aplikacji), i dokłada nowe dane
    tak samo jak przy ręcznym wczytaniu pliku z Garmina (format garmin-trener/1). */
@@ -22,10 +22,10 @@ const GSync = (() => {
       await new Promise(ok => gapi.load('picker', ok));
       const view = new google.picker.DocsView(google.picker.ViewId.DOCS).setMode(google.picker.DocsViewMode.LIST).setQuery('garmin');
       const picker = new google.picker.PickerBuilder().addView(view).setOAuthToken(await D().token(false)).setDeveloperKey(DB.pickerKey).setAppId(APP_ID).setLocale('pl')
-        .setTitle('Wybierz plik garmin.json').setCallback(async data => {
+        .setTitle('Wybierz arkusz Trener – Garmin').setCallback(async data => {
           if (data.action !== google.picker.Action.PICKED) return;
           const doc = data.docs && data.docs[0]; if (!doc) return;
-          DB.garminFile = { id: doc.id, name: doc.name || 'garmin.json', since: new Date().toISOString() };
+          DB.garminFile = { id: doc.id, name: doc.name || 'Trener – Garmin', since: new Date().toISOString() };
           save(true);
           const n = await sync(true);
           if (cfg() && !cfg().error) toast(n ? `Połączono. Garmin: ${n}` : 'Połączono z plikiem Garmina');
@@ -47,11 +47,13 @@ const GSync = (() => {
     busy = true;
     try {
       const t = await D().token(false);
-      const meta = await (await D().api(`${D().API}/${f.id}?fields=modifiedTime`, {}, t)).json();
+      const meta = await (await D().api(`${D().API}/${f.id}?fields=modifiedTime,mimeType`, {}, t)).json();
       f.checked = new Date().toISOString();
       if (meta.modifiedTime === f.modified && !interactive) { f.error = null; return 0; }
-      const r = await D().api(`${D().API}/${f.id}?alt=media`, {}, t);
-      const res = importGarmin(await r.text()); // ta sama ścieżka co ręczny import (zapis + synchronizacja z Dyskiem)
+      const sheet = meta.mimeType === 'application/vnd.google-apps.spreadsheet';
+      const r = await D().api(`${D().API}/${f.id}${sheet ? '/export?mimeType=text/csv' : '?alt=media'}`, {}, t);
+      const txt = await r.text();
+      const res = importGarmin(sheet ? fromSheet(txt) : txt); // ta sama ścieżka co ręczny import (zapis + synchronizacja z Dyskiem)
       f.modified = meta.modifiedTime; f.lastSync = new Date().toISOString(); f.error = null; f.lastNew = res.na;
       save(true);
       if (res.na && !interactive) { toast(`⌚ Garmin: ${res.na} nowych aktywności`); render(); }
@@ -63,6 +65,18 @@ const GSync = (() => {
     } finally { busy = false; }
   }
 
+  // arkusz Google: wiersze [a|d, klucz, JSON] – a = aktywność, d = dzień (sen, HRV); dopisywane codziennie przez Claude
+  function fromSheet(csv) {
+    const acts = new Map(), days = new Map();
+    for (const [k, , j] of parseCsv(csv)) {
+      let o; try { o = JSON.parse(j); } catch (e) { continue; }
+      if (k === 'a' && o && o.id != null) acts.set(String(o.id), o);
+      else if (k === 'd' && o && o.date) days.set(o.date, Object.assign(days.get(o.date) || {}, o));
+    }
+    const dates = [...acts.values()].map(a => a.date).concat([...days.keys()]).filter(Boolean).sort();
+    return JSON.stringify({ format: 'garmin-trener/1', from: dates[0], to: dates[dates.length - 1], activities: [...acts.values()], days: [...days.values()] });
+  }
+
   // ---------------------------------------------------------- wygląd (karta w ustawieniach)
   function status() {
     const f = cfg(); if (!f) return '';
@@ -72,8 +86,8 @@ const GSync = (() => {
   }
   function card() {
     const f = cfg();
-    if (!f) return `<div class="card"><b>⌚ Garmin automatycznie</b><p class="small muted">Claude codziennie zapisuje Twoje dane z Garmin Connect do pliku <b>garmin.json</b> na Dysku. Wskaż ten plik raz, a aplikacja sama dociągnie nowe aktywności, HRV i sen.</p><button class="btn p w" onclick="GSync.connectUi()">Wskaż plik garmin.json</button></div>`;
-    return `<div class="card"><b>⌚ Garmin automatycznie</b><div class="tiny muted">Plik: ${esc(f.name || 'garmin.json')}</div><p class="small" style="margin:8px 0">${status()}</p>
+    if (!f) return `<div class="card"><b>⌚ Garmin automatycznie</b><p class="small muted">Claude codziennie dopisuje Twoje dane z Garmin Connect do arkusza <b>Trener – Garmin</b> na Dysku (folder Trener). Wskaż go raz, a aplikacja sama dociągnie nowe aktywności, HRV i sen.</p><button class="btn p w" onclick="GSync.connectUi()">Wskaż arkusz Trener – Garmin</button></div>`;
+    return `<div class="card"><b>⌚ Garmin automatycznie</b><div class="tiny muted">Plik: ${esc(f.name || 'Trener – Garmin')}</div><p class="small" style="margin:8px 0">${status()}</p>
       <div class="row"><button class="btn sm p grow" onclick="GSync.syncNow()">Sprawdź teraz</button><button class="btn sm grow" onclick="GSync.disconnect()">Odłącz</button></div></div>`;
   }
 
