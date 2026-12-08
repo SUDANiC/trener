@@ -13,3 +13,4 @@ self.addEventListener('fetch', e => {
   // sieć najpierw (świeża wersja aplikacji), a bez internetu – kopia z pamięci
   e.respondWith(fetch(e.request).then(r => { const cp = r.clone(); caches.open(CACHE).then(c => c.put(e.request, cp)); return r; }).catch(() => caches.match(e.request).then(r => r || caches.match('./index.html'))));
 });
+// 2026-12-08: szablony planów, wybór osoby w parze (zmiana tego pliku wymusza odświeżenie aplikacji na telefonie)
