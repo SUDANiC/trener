@@ -43,7 +43,7 @@ const Migrate = (() => {
     ['32e8322770', '97d91b4028', '8b019c4402', '22,22,25x1p', [{ kg: 22 }, { kg: 22 }, { kg: 25 }]],
     ['d304807b3f', '375bf14dad', 'fc8cbec410', 'krzeselko 60sx3', [T]],
     ['d304807b3f', '*', 'bb84c9e3d1', 'krzeselko kettle 4kg 60sx3', [T]],
-    ['d304807b3f', '*', 'ae4905d55b', 'brzuch na bok kettle x1012kg', [T]],
+    ['d304807b3f', '*', 'ae4905d55b', 'brzuch na bok kettle x1012kg', [{ kg: 10 }, { kg: 12 }]], // seria 1: 10 kg, seria 2: 12 kg
     ['c2353099d9', '7a169fe107', 'a3203cd9af', '60splus 5kg 40s I 10kg', [T]],
     ['c2353099d9', '362ba64f83', 'a3203cd9af', '15kgx40s, 40,60', [{ kg: 15, sec: 40 }, { kg: 15, sec: 40 }, { kg: 15, sec: 60 }]],
     ['31d649c669', 'd6e980de5b', 'efb02a07ed', 'wys 1612', [{ reps: 16, note: true }, { reps: 12, note: true }]],
@@ -103,6 +103,19 @@ const Migrate = (() => {
       p.name = `Starszy plan ${n + 1}`; p.archived = true; log.push(`${c.name}: stary „Trening A” → archiwum (${p.name})`);
     }
   }
+  function dropIncompleteB(log) {
+    // „Trening B” Osoba-M (3 ćwiczenia) – niepełny, do skasowania (decyzja Petera)
+    const c = cl('6aa51f0716'), p = pl(c, 'f58b121bc0');
+    if (!p || p.member !== 'Osoba-M') return;
+    const used = c.sessions.some(s => s.entries.some(en => p.exercises.some(e => e.id === en.exId)));
+    if (used) return; // gdyby jednak była historia – nie kasujemy
+    c.plans = c.plans.filter(x => x !== p);
+    for (const s of c.sessions) if (s.planIds && s.planIds.Osoba-M === p.id && !s.entries.some(en => en.member === 'Osoba-M')) {
+      delete s.planIds.Osoba-M; s.members = (s.members || []).filter(m => m !== 'Osoba-M');
+      if (s.members.length === 1) s.member = s.members[0];
+    }
+    log.push(`${c.name}: usunięty niepełny „Trening B” Osoba-M`);
+  }
   function moveToPair(log) {
     const k = cl('8a9e58d40e'), w = cl('85c510a35b');
     if (!k || !w || k.archived || !(w.members || []).includes('Osoba-K')) return;
@@ -136,7 +149,7 @@ const Migrate = (() => {
     DB.migrations = DB.migrations || [];
     if (DB.migrations.includes(ID)) return false;
     const log = [];
-    try { fixTargets(log); fixSets(log); fixLost(log); fixEmpty(log); fixPairOldA(log); moveToPair(log); }
+    try { fixTargets(log); fixSets(log); fixLost(log); fixEmpty(log); fixPairOldA(log); dropIncompleteB(log); moveToPair(log); }
     catch (e) { console.error('Migracja', e); return false; }
     DB.migrations.push(ID);
     DB.migrationLog = (DB.migrationLog || []).concat([{ id: ID, at: new Date().toISOString(), changes: log }]);
