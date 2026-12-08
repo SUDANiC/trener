@@ -1,0 +1,160 @@
+/* Jednorazowe porządki w danych (grudzień 2026).
+   Uruchamia się raz po wczytaniu danych (także po pobraniu z Dysku). Każda poprawka sprawdza,
+   czy dane nadal wyglądają tak jak przed poprawką – jeśli ktoś coś już zmienił ręcznie, pomija ją. */
+'use strict';
+const Migrate = (() => {
+  const ID = '2026-12-porzadki';
+  const cl = id => (DB.clients || []).find(c => c.id === id);
+  const pl = (c, id) => c && c.plans.find(p => p.id === id);
+  const ses = (c, id) => c && c.sessions.find(s => s.id === id);
+  const exIn = (p, id) => p && p.exercises.find(e => e.id === id);
+
+  // błędnie odczytany cel z Excela: „120x10” (kg × powt.) wzięte jako 120 serii
+  const TARGETS = [
+    ['10b4217bdf', '3767fe4862', '7fdd91dd81', 120, '10'], // Maciek i Damian – Hip thrust 120x10
+    ['10b4217bdf', 'e9811f35e7', '8c5b8825e9', 100, '8'],  // Starszy plan 6 – Hip thrust 100x8
+    ['10b4217bdf', 'a53bfd83c8', '9aeaa741fc', 50, '10'],  // Starszy plan 5 – wyciskanie 50x10
+    ['10b4217bdf', 'a5b0a38750', '9f81e18796', 10, '12'],  // Starszy plan 4 – rozpiętki 10x12
+    ['32e8322770', 'b704984060', 'ff0bf536df', 30, '12'],  // Justyna – Trening A – Hip thrust 30x12
+    ['0443400709', 'b3045e0256', '4beeb72fde', 12, '12'],  // Katarzyna – Trening D – RDL 12x32
+    ['d304807b3f', 'eb6c6b47c2', '221a45d779', 10, '10'], // Edyta – Starszy plan 1 – ściąganie 10x17
+  ];
+  // [klient, trening, ćwiczenie, zapis z Excela, nowe serie] – serie odczytane źle (kg jako powtórzenia, sekundy jako powtórzenia itd.)
+  const T = { text: true }; // tylko notatka, bez liczb
+  const SETS = [
+    ['10b4217bdf', '6b3d2967ed', '7fdd91dd81', '100 120 120', [{ kg: 100 }, { kg: 120 }, { kg: 120 }]],
+    ['10b4217bdf', 'eb381d3713', '16e7822772', '10x100 105x8', [{ kg: 100, reps: 10 }, { kg: 105, reps: 8 }]],
+    ['10b4217bdf', 'c751507428', '4ebf4fe782', '48x130 1s puq', [T]],
+    ['cea546cebf', '55d923707f', 'b4bfbbce96', '36', [{ sec: 36 }]],
+    ['cea546cebf', '1e2a9e3534', '8d0cfac101', '36lg', [{ kg: 36 }, { kg: 36, dup: true }, { kg: 36, dup: true }]],
+    ['0443400709', '6dfd3bacb0', 'afbeb25b1c', '60', [{ sec: 60 }, { sec: 60, dup: true }, { sec: 60, dup: true }]],
+    ['32e8322770', 'c440590663', '138e15dfdd', '60sx5kg', [{ kg: 5, sec: 60 }, { kg: 5, sec: 60 }, { kg: 5, sec: 60 }]],
+    ['32e8322770', 'bc45f1ea7a', '138e15dfdd', '60sx5kg', [{ kg: 5, sec: 60 }, { kg: 5, sec: 60 }]],
+    ['32e8322770', 'bc45f1ea7a', '138e15dfdd', '70sx5kg', [{ kg: 5, sec: 70 }]],
+    ['32e8322770', 'a76c66c074', '1e92d10c27', '25,35.35', [{ kg: 25 }, { kg: 35 }, { kg: 35 }]],
+    ['32e8322770', 'f25e6450e0', '1e92d10c27', '25,35,35', [{ kg: 25 }, { kg: 35 }, { kg: 35 }]],
+    ['32e8322770', '6de7d5bdf5', '1e92d10c27', '25,35,37', [{ kg: 25 }, { kg: 35 }, { kg: 37 }]],
+    ['32e8322770', '40310aae51', '1e92d10c27', '303538', [{ kg: 30 }, { kg: 35 }, { kg: 38 }]],
+    ['32e8322770', '3f62745c51', '1e92d10c27', '30.40.', [{ kg: 30 }, { kg: 40 }]],
+    ['32e8322770', '3f62745c51', 'e3e8bbff39', '2008,9,', [T]],
+    ['32e8322770', '7ef00c24bb', '1e92d10c27', 'ostania 35', [T]],
+    ['32e8322770', '7f808aa761', '659cd4cf3d', 'hip 12x 3012x40 12x40', [T]],
+    ['32e8322770', '898ef98ad6', '61ddbc23ef', 'hit thrust 40 .50 50 x12', [T]],
+    ['32e8322770', '97d91b4028', '8b019c4402', '22,22,25x1p', [{ kg: 22 }, { kg: 22 }, { kg: 25 }]],
+    ['d304807b3f', '375bf14dad', 'fc8cbec410', 'krzeselko 60sx3', [T]],
+    ['d304807b3f', '*', 'bb84c9e3d1', 'krzeselko kettle 4kg 60sx3', [T]],
+    ['d304807b3f', '*', 'ae4905d55b', 'brzuch na bok kettle x1012kg', [{ kg: 10 }, { kg: 12 }]], // seria 1: 10 kg, seria 2: 12 kg
+    ['c2353099d9', '7a169fe107', 'a3203cd9af', '60splus 5kg 40s I 10kg', [T]],
+    ['c2353099d9', '362ba64f83', 'a3203cd9af', '15kgx40s, 40,60', [{ kg: 15, sec: 40 }, { kg: 15, sec: 40 }, { kg: 15, sec: 60 }]],
+    ['31d649c669', 'd6e980de5b', 'efb02a07ed', 'wys 1612', [{ reps: 16, note: true }, { reps: 12, note: true }]],
+  ];
+  // ćwiczenia, których nazwy zniknęły z planu (w historii widać „?”) – przywracamy nazwy z arkusza
+  const LOST = { '32e8322770': [['965805c198', 'Rozpiętki z hantlami'], ['4450de167c', 'Wejście na skrzynię (step up)'], ['8b019c4402', 'Ściąganie drążka do klatki'],
+    ['0eb45208c2', 'Hip thrust ze sztangą'], ['4cf55fb6ed', 'Rozpiętki z hantlami'], ['cd29a32de9', 'Spacer farmera z hantlami'], ['be719b9553', 'Zakroki'],
+    ['5ec8cdc116', 'Wiosłowanie hantlem jednorącz'], ['92d6d48d19', 'Prostowanie nogi na boksie']] };
+  // puste treningi (przypadkowo uruchomione i od razu zamknięte)
+  const EMPTY = [['10b4217bdf', 'mxdjbwbfty8gr'], ['6aa51f0716', 'mx4y5y713paju'], ['6aa51f0716', 'mx4y8a5msua7f'], ['0443400709', 'mx5qdvpfbhsz3']];
+
+  function fixTargets(log) {
+    for (const [cid, pid, eid, bad, reps] of TARGETS) {
+      const c = cl(cid); if (!c) continue;
+      const p = pl(c, pid), e = exIn(p, eid);
+      if (e && e.target && e.target.sets === bad) { e.target = { sets: null, reps, raw: '' }; log.push(`${c.name}: ${p.name} – ${e.name}: ${bad} serii → domyślnie`); }
+    }
+  }
+  function fixSets(log) {
+    for (const [cid, sid, eid, raw, repl] of SETS) {
+      const c = cl(cid); if (!c) continue;
+      for (const s of c.sessions) {
+        if (sid !== '*' && s.id !== sid) continue;
+        for (const en of s.entries) {
+          if (en.exId !== eid) continue;
+          const idx = en.sets.map((x, i) => x.raw === raw ? i : -1).filter(i => i >= 0);
+          if (!idx.length) continue;
+          const note = !!en.sets[idx[0]].note;
+          const fresh = repl.map(r => r.text ? { raw, note: true, text: true } : Object.assign({ raw }, note ? { note: true } : {}, r));
+          en.sets = en.sets.slice(0, idx[0]).concat(fresh, en.sets.slice(idx[0]).filter(x => x.raw !== raw));
+          log.push(`${c.name}: „${raw}” poprawione`);
+        }
+      }
+    }
+    // Marcin – krzesełko: aplikacja podpowiadała „powtórzenia” 15/40/60 ze źle odczytanego Excela; to ćwiczenie na czas
+    const m = cl('c2353099d9');
+    if (m) for (const sid of ['mx4aldqoxbykq', 'mxeamgwhe1en6']) { const s = ses(m, sid); if (!s) continue;
+      for (const en of s.entries) if (en.exId === 'a3203cd9af') for (const x of en.sets) if (x.sec && x.reps != null && x.kg === 20) { x.reps = null; log.push('Marcin: krzesełko – usunięte błędne powtórzenia'); } }
+  }
+  function fixLost(log) {
+    for (const [cid, list] of Object.entries(LOST)) {
+      const c = cl(cid); if (!c) continue; c.extraEx = c.extraEx || [];
+      for (const [id, name] of list) if (!exById(c, id)) { c.extraEx.push({ id, name, target: null }); log.push(`${c.name}: przywrócona nazwa „${name}”`); }
+    }
+  }
+  function fixEmpty(log) {
+    for (const [cid, sid] of EMPTY) {
+      const c = cl(cid); const s = ses(c, sid);
+      if (s && !s.live && !s.entries.length) { c.sessions = c.sessions.filter(x => x !== s); log.push(`${c.name}: usunięty pusty trening`); }
+    }
+  }
+  function fixMaciekDamian(log) {
+    // „Trening A” bez przypisanej osoby to stary blok z Excela (hip 100/120/120) – to on startował ze 120 seriami
+    const c = cl('10b4217bdf'), p = pl(c, '3767fe4862');
+    if (p && !p.archived && !p.member) {
+      const n = c.plans.filter(x => /^Starszy plan \d+$/.test(x.name)).length;
+      p.name = `Starszy plan ${n + 1}`; p.archived = true; log.push(`${c.name}: stary „Trening A” → archiwum (${p.name})`);
+    }
+  }
+  function dropMarysiaB(log) {
+    // „Trening B” Marysi (3 ćwiczenia) – niepełny, do skasowania (decyzja Petera)
+    const c = cl('6aa51f0716'), p = pl(c, 'f58b121bc0');
+    if (!p || p.member !== 'Marysia') return;
+    const used = c.sessions.some(s => s.entries.some(en => p.exercises.some(e => e.id === en.exId)));
+    if (used) return; // gdyby jednak była historia – nie kasujemy
+    c.plans = c.plans.filter(x => x !== p);
+    for (const s of c.sessions) if (s.planIds && s.planIds.Marysia === p.id && !s.entries.some(en => en.member === 'Marysia')) {
+      delete s.planIds.Marysia; s.members = (s.members || []).filter(m => m !== 'Marysia');
+      if (s.members.length === 1) s.member = s.members[0];
+    }
+    log.push(`${c.name}: usunięty niepełny „Trening B” Marysi`);
+  }
+  function moveKarolina(log) {
+    const k = cl('8a9e58d40e'), w = cl('85c510a35b');
+    if (!k || !w || k.archived || !(w.members || []).includes('Karolina')) return;
+    const A = pl(k, 'f68e96472f'), B = pl(k, '069b171b02');
+    if (!A || !B || w.plans.some(p => p.id === A.id || p.id === B.id)) return;
+    const copy = o => JSON.parse(JSON.stringify(o));
+    // w aplikacji plany były przesunięte (nagłówek „Trening A” wczytał się jako osobny plan): B → A, C → B
+    const a = Object.assign(copy(A), { name: 'Trening A', member: 'Karolina', imp: undefined });
+    const b = Object.assign(copy(B), { name: 'Trening B', member: 'Karolina', imp: undefined });
+    // 4. ćwiczenie planu B wczytało się z kolumny rozgrzewki (scapular) – w arkuszu jest wyciskanie hantli nad głową siedząc
+    const e4 = exIn(b, '692879d452');
+    if (e4 && /scapular/i.test(e4.name)) { e4.name = 'Wyciskanie hantli nad głowę siedząc'; e4.target = { sets: 3, reps: '8-12', raw: '3x8-12' }; }
+    w.plans.push(a, b);
+    // rozgrzewka z arkusza Karoliny
+    const warm = [['Cardio 5 min (3. strefa tętna)', '', ''], ['Otwarcie klatki', 'x12', 'https://youtube.com/shorts/CpU-j-NT3ek'], ['Rotacja w odcinku lędźwiowym (bez ręki, jak na filmiku)', 'x12', 'https://youtube.com/shorts/vMbXJdV2WE8'],
+      ['Scapular shrugs', 'x12', 'https://youtube.com/shorts/HVv6LMhEOEc'], ['Banded scapular retractions', 'x12', 'https://youtube.com/shorts/1MaZsExnre4'], ['Hamstring mobility', 'x12', 'https://youtube.com/shorts/70X6nujeHiM']];
+    w.warmup = w.warmup || [];
+    for (const [name, dose, link] of warm) if (!w.warmup.some(x => norm(x.name) === norm(name))) w.warmup.push({ name, dose, link });
+    w.notes = w.notes || [];
+    for (const n of k.notes || []) { const t = 'Karolina: ' + n; if (!w.notes.includes(t)) w.notes.push(t); }
+    // u Karoliny nie było prawdziwych treningów (wczytana kolumna rozgrzewki + jeden pusty, otwarty dziś trening) – zostają w archiwum
+    k.sessions = k.sessions.filter(s => !(s.live && s.entries.every(en => en.sets.every(x => x.kg == null && x.reps == null && x.sec == null))));
+    k.archived = true;
+    // plan Wojtka bez osoby → Wojtek
+    for (const p of w.plans) if (!p.member && /wojt/i.test(p.name)) p.member = 'Wojtek';
+    log.push('Karolina Wiśniewska → Wojtek + Karolina (plany A i B, rozgrzewka, notatki); stara karta w archiwum');
+  }
+
+  function run() {
+    if (!DB || !DB.clients || DB.mode === 'client') return false;
+    DB.migrations = DB.migrations || [];
+    if (DB.migrations.includes(ID)) return false;
+    const log = [];
+    try { fixTargets(log); fixSets(log); fixLost(log); fixEmpty(log); fixMaciekDamian(log); dropMarysiaB(log); moveKarolina(log); }
+    catch (e) { console.error('Migracja', e); return false; }
+    DB.migrations.push(ID);
+    DB.migrationLog = (DB.migrationLog || []).concat([{ id: ID, at: new Date().toISOString(), changes: log }]);
+    console.info('Porządki w danych:', log);
+    return true;
+  }
+  return { run };
+})();

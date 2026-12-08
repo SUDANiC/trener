@@ -117,6 +117,7 @@ const Drive = (() => {
   function writeLocal() { try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) {} }
   function adopt(remote) {
     DB = remote; st.synced = DB.savedAt || ''; persist(); writeLocal();
+    if (typeof Migrate !== 'undefined' && Migrate.run()) save(true);
   }
   async function push(interactive, force) {
     if (!st.connected || !DB) return;
