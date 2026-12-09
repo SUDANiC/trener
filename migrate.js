@@ -11,13 +11,13 @@ const Migrate = (() => {
 
   // błędnie odczytany cel z Excela: „120x10” (kg × powt.) wzięte jako 120 serii
   const TARGETS = [
-    ['10b4217bdf', '3767fe4862', '7fdd91dd81', 120, '10'], // Maciek i Damian – Hip thrust 120x10
+    ['10b4217bdf', '3767fe4862', '7fdd91dd81', 120, '10'], // para – Hip thrust 120x10
     ['10b4217bdf', 'e9811f35e7', '8c5b8825e9', 100, '8'],  // Starszy plan 6 – Hip thrust 100x8
     ['10b4217bdf', 'a53bfd83c8', '9aeaa741fc', 50, '10'],  // Starszy plan 5 – wyciskanie 50x10
     ['10b4217bdf', 'a5b0a38750', '9f81e18796', 10, '12'],  // Starszy plan 4 – rozpiętki 10x12
-    ['32e8322770', 'b704984060', 'ff0bf536df', 30, '12'],  // Justyna – Trening A – Hip thrust 30x12
-    ['0443400709', 'b3045e0256', '4beeb72fde', 12, '12'],  // Katarzyna – Trening D – RDL 12x32
-    ['d304807b3f', 'eb6c6b47c2', '221a45d779', 10, '10'], // Edyta – Starszy plan 1 – ściąganie 10x17
+    ['32e8322770', 'b704984060', 'ff0bf536df', 30, '12'],  // Trening A – Hip thrust 30x12
+    ['0443400709', 'b3045e0256', '4beeb72fde', 12, '12'],  // Trening D – RDL 12x32
+    ['d304807b3f', 'eb6c6b47c2', '221a45d779', 10, '10'], // Starszy plan 1 – ściąganie 10x17
   ];
   // [klient, trening, ćwiczenie, zapis z Excela, nowe serie] – serie odczytane źle (kg jako powtórzenia, sekundy jako powtórzenia itd.)
   const T = { text: true }; // tylko notatka, bez liczb
@@ -78,10 +78,10 @@ const Migrate = (() => {
         }
       }
     }
-    // Marcin – krzesełko: aplikacja podpowiadała „powtórzenia” 15/40/60 ze źle odczytanego Excela; to ćwiczenie na czas
+    // krzesełko: aplikacja podpowiadała „powtórzenia” 15/40/60 ze źle odczytanego Excela; to ćwiczenie na czas
     const m = cl('c2353099d9');
     if (m) for (const sid of ['mx4aldqoxbykq', 'mxeamgwhe1en6']) { const s = ses(m, sid); if (!s) continue;
-      for (const en of s.entries) if (en.exId === 'a3203cd9af') for (const x of en.sets) if (x.sec && x.reps != null && x.kg === 20) { x.reps = null; log.push('Marcin: krzesełko – usunięte błędne powtórzenia'); } }
+      for (const en of s.entries) if (en.exId === 'a3203cd9af') for (const x of en.sets) if (x.sec && x.reps != null && x.kg === 20) { x.reps = null; log.push(`${m.name}: krzesełko – usunięte błędne powtórzenia`); } }
   }
   function fixLost(log) {
     for (const [cid, list] of Object.entries(LOST)) {
@@ -95,7 +95,7 @@ const Migrate = (() => {
       if (s && !s.live && !s.entries.length) { c.sessions = c.sessions.filter(x => x !== s); log.push(`${c.name}: usunięty pusty trening`); }
     }
   }
-  function fixMaciekDamian(log) {
+  function fixPairOldA(log) {
     // „Trening A” bez przypisanej osoby to stary blok z Excela (hip 100/120/120) – to on startował ze 120 seriami
     const c = cl('10b4217bdf'), p = pl(c, '3767fe4862');
     if (p && !p.archived && !p.member) {
@@ -103,45 +103,49 @@ const Migrate = (() => {
       p.name = `Starszy plan ${n + 1}`; p.archived = true; log.push(`${c.name}: stary „Trening A” → archiwum (${p.name})`);
     }
   }
-  function dropMarysiaB(log) {
-    // „Trening B” Marysi (3 ćwiczenia) – niepełny, do skasowania (decyzja Petera)
+  function dropIncompleteB(log) {
+    // niepełny „Trening B” jednej osoby z pary (3 ćwiczenia) – do skasowania (decyzja Petera)
     const c = cl('6aa51f0716'), p = pl(c, 'f58b121bc0');
-    if (!p || p.member !== 'Marysia') return;
+    if (!p || !p.member) return;
+    const who = p.member;
     const used = c.sessions.some(s => s.entries.some(en => p.exercises.some(e => e.id === en.exId)));
     if (used) return; // gdyby jednak była historia – nie kasujemy
     c.plans = c.plans.filter(x => x !== p);
-    for (const s of c.sessions) if (s.planIds && s.planIds.Marysia === p.id && !s.entries.some(en => en.member === 'Marysia')) {
-      delete s.planIds.Marysia; s.members = (s.members || []).filter(m => m !== 'Marysia');
+    for (const s of c.sessions) if (s.planIds && s.planIds[who] === p.id && !s.entries.some(en => en.member === who)) {
+      delete s.planIds[who]; s.members = (s.members || []).filter(m => m !== who);
       if (s.members.length === 1) s.member = s.members[0];
     }
-    log.push(`${c.name}: usunięty niepełny „Trening B” Marysi`);
+    log.push(`${c.name}: usunięty niepełny „Trening B” (${who})`);
   }
-  function moveKarolina(log) {
+  function moveToPair(log) { // osobna karta osoby → jej para (osoba ma już miejsce w parze)
     const k = cl('8a9e58d40e'), w = cl('85c510a35b');
-    if (!k || !w || k.archived || !(w.members || []).includes('Karolina')) return;
+    if (!k || !w || k.archived) return;
+    const first = norm(String(k.name || '').split(/\s+/)[0]);
+    const who = (w.members || []).find(m => norm(m) === first), other = (w.members || []).find(m => m !== who);
+    if (!who) return;
     const A = pl(k, 'f68e96472f'), B = pl(k, '069b171b02');
     if (!A || !B || w.plans.some(p => p.id === A.id || p.id === B.id)) return;
     const copy = o => JSON.parse(JSON.stringify(o));
     // w aplikacji plany były przesunięte (nagłówek „Trening A” wczytał się jako osobny plan): B → A, C → B
-    const a = Object.assign(copy(A), { name: 'Trening A', member: 'Karolina', imp: undefined });
-    const b = Object.assign(copy(B), { name: 'Trening B', member: 'Karolina', imp: undefined });
+    const a = Object.assign(copy(A), { name: 'Trening A', member: who, imp: undefined });
+    const b = Object.assign(copy(B), { name: 'Trening B', member: who, imp: undefined });
     // 4. ćwiczenie planu B wczytało się z kolumny rozgrzewki (scapular) – w arkuszu jest wyciskanie hantli nad głową siedząc
     const e4 = exIn(b, '692879d452');
     if (e4 && /scapular/i.test(e4.name)) { e4.name = 'Wyciskanie hantli nad głowę siedząc'; e4.target = { sets: 3, reps: '8-12', raw: '3x8-12' }; }
     w.plans.push(a, b);
-    // rozgrzewka z arkusza Karoliny
+    // rozgrzewka z arkusza tej osoby
     const warm = [['Cardio 5 min (3. strefa tętna)', '', ''], ['Otwarcie klatki', 'x12', 'https://youtube.com/shorts/CpU-j-NT3ek'], ['Rotacja w odcinku lędźwiowym (bez ręki, jak na filmiku)', 'x12', 'https://youtube.com/shorts/vMbXJdV2WE8'],
       ['Scapular shrugs', 'x12', 'https://youtube.com/shorts/HVv6LMhEOEc'], ['Banded scapular retractions', 'x12', 'https://youtube.com/shorts/1MaZsExnre4'], ['Hamstring mobility', 'x12', 'https://youtube.com/shorts/70X6nujeHiM']];
     w.warmup = w.warmup || [];
     for (const [name, dose, link] of warm) if (!w.warmup.some(x => norm(x.name) === norm(name))) w.warmup.push({ name, dose, link });
     w.notes = w.notes || [];
-    for (const n of k.notes || []) { const t = 'Karolina: ' + n; if (!w.notes.includes(t)) w.notes.push(t); }
-    // u Karoliny nie było prawdziwych treningów (wczytana kolumna rozgrzewki + jeden pusty, otwarty dziś trening) – zostają w archiwum
+    for (const n of k.notes || []) { const t = who + ': ' + n; if (!w.notes.includes(t)) w.notes.push(t); }
+    // na starej karcie nie było prawdziwych treningów (wczytana kolumna rozgrzewki + jeden pusty, otwarty dziś trening) – zostają w archiwum
     k.sessions = k.sessions.filter(s => !(s.live && s.entries.every(en => en.sets.every(x => x.kg == null && x.reps == null && x.sec == null))));
     k.archived = true;
-    // plan Wojtka bez osoby → Wojtek
-    for (const p of w.plans) if (!p.member && /wojt/i.test(p.name)) p.member = 'Wojtek';
-    log.push('Karolina Wiśniewska → Wojtek + Karolina (plany A i B, rozgrzewka, notatki); stara karta w archiwum');
+    // plan drugiej osoby bez przypisania → ta osoba
+    if (other) for (const p of w.plans) if (!p.member && norm(p.name).includes(norm(other).slice(0, 4))) p.member = other;
+    log.push(`${k.name} → ${w.name} (plany A i B, rozgrzewka, notatki); stara karta w archiwum`);
   }
 
   function run() {
@@ -149,7 +153,7 @@ const Migrate = (() => {
     DB.migrations = DB.migrations || [];
     if (DB.migrations.includes(ID)) return false;
     const log = [];
-    try { fixTargets(log); fixSets(log); fixLost(log); fixEmpty(log); fixMaciekDamian(log); dropMarysiaB(log); moveKarolina(log); }
+    try { fixTargets(log); fixSets(log); fixLost(log); fixEmpty(log); fixPairOldA(log); dropIncompleteB(log); moveToPair(log); }
     catch (e) { console.error('Migracja', e); return false; }
     DB.migrations.push(ID);
     DB.migrationLog = (DB.migrationLog || []).concat([{ id: ID, at: new Date().toISOString(), changes: log }]);
