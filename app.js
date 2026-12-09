@@ -297,7 +297,7 @@ document.addEventListener('click', e => {
 });
 function render() {
   const h = (location.hash || '#/').slice(1).split('/').filter(Boolean).map(decodeURIComponent);
-  if (h[0] === 'join') { window.scrollTo(0, 0); return Share.renderJoin(h[1], h[2] || ''); }
+  if (h[0] === 'join') { window.scrollTo(0, 0); return Share.renderJoin(h[1], h[2] || '', h[3] || ''); }
   if (!DB) return renderWelcome();
   window.scrollTo(0, 0);
   if (Share.isClient()) { // tryb podopiecznego: tylko jego plan
@@ -345,8 +345,9 @@ function pickImport() {
     const r = new FileReader();
     r.onload = () => {
       try {
-        const d = JSON.parse(r.result);
+        let d = JSON.parse(r.result);
         if (!d.clients) throw new Error('to nie jest plik aplikacji Trener');
+        d = Privacy.revealImport(d); // plik z kodami (np. od Claude) → imiona z tego telefonu
         const apply = mode => {
           if (mode === 'replace' || !DB) DB = d;
           else { // scal: dodaj brakujących podopiecznych
@@ -488,7 +489,8 @@ function hevyExport(c, plans) {
         last: best.length ? best.map(x => [x.kg != null ? fmtNum(x.kg) + ' kg' : '', x.reps != null ? x.reps + ' powt.' : '', x.sec ? x.sec + ' s' : ''].filter(Boolean).join(' × ')).join(', ') : null };
     }) };
   }) };
-  const txt = 'Wyślij do Hevy:\n' + JSON.stringify(out, (k, v) => v === null ? undefined : v);
+  Privacy.ensureCodes(DB);
+  const txt = 'Wyślij do Hevy:\n' + JSON.stringify(Privacy.pseudoFor(c, out), (k, v) => v === null ? undefined : v); // do Claude idą kody, nie imiona
   const done = () => modal(`<h3>📤 Skopiowano do Hevy</h3><p class="small muted">Wklej to w czacie z Claude i napisz „wyślij do Hevy”. ${plans.length} ${plans.length === 1 ? 'plan' : 'plany'} · ${plans.reduce((n, p) => n + p.exercises.length, 0)} ćwiczeń. Komputer z aplikacją Claude musi być włączony.</p><button class="btn p w" data-x>OK</button>`, (m, close) => m.querySelector('[data-x]').onclick = close);
   const manual = () => modal(`<h3>📤 Do Hevy</h3><p class="small muted">Zaznacz cały tekst, skopiuj i wklej w czacie z Claude.</p><textarea class="inp" style="min-height:220px;font-size:12px" readonly>${esc(txt)}</textarea><button class="btn p w" data-x style="margin-top:8px">Zamknij</button>`, (m, close) => { const t = m.querySelector('textarea'); t.focus(); t.select(); m.querySelector('[data-x]').onclick = close; });
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done, manual); else manual();
@@ -515,6 +517,7 @@ function renderClient(c) {
   ${cm ? Share.bar() : ''}
   ${inbox ? `<div class="card" style="border-color:var(--accent)" id="cin"><b>🔔 ${inbox} ${inbox === 1 ? 'zmiana' : 'zmiany'} od podopiecznego</b><div class="small" style="margin-top:4px">${c.share.inbox.slice(-inbox).slice(-3).map(x => esc(x.text)).join('<br>')}</div><div class="tiny muted" style="margin-top:4px">Dotknij, aby zobaczyć wszystkie</div></div>` : ''}
   ${c.members && c.members.length ? `<div style="margin-bottom:10px">${c.members.map(m => `<span class="chip blue">${esc(m)}</span>`).join(' ')}</div>` : ''}
+  ${!cm && !c.self && (Privacy.ensureCodes(DB), c.code) ? `<div class="tiny muted" style="margin:-4px 0 10px">🔒 Kod dla Claude: <b>${esc(c.code)}</b>${(c.members || []).length ? ' · ' + c.members.map(m => `${esc(m)} = ${esc(Object.keys(c.aliases || {}).find(k => c.aliases[k] === m) || '…')}`).join(', ') : ''}</div>` : ''}
   ${cm ? '' : stats}
   <div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${k === t ? 'on' : ''}" data-t="${k}">${l}</button>`).join('')}</div>
   ${body}</main>${t === 'plany' ? `<button class="fab" id="np" aria-label="Nowy plan">＋</button>` : ''}`;
@@ -580,7 +583,7 @@ function clientPlans(c) {
   return nextPlanCard(c) + grp + active.map(p => planPreview(c, p)).join('') +
     (old.length ? `<details class="card"><summary>Starsze plany (${old.length})</summary>${old.map(p => `<div class="list-i" onclick="go('#/c/${c.id}/p/${p.id}')"><div class="grow">${esc(p.name)}</div><span class="muted">›</span></div>`).join('')}</details>` : '');
 }
-// para/grupa bez ustawionych osób, np. „Osoba-W + Osoba-K” → ['Osoba-W', 'Osoba-K']
+// para/grupa bez ustawionych osób, np. „Ania + Tomek” → ['Ania', 'Tomek']
 function pairGuess(c) {
   if ((c.members || []).length >= 2) return c.members;
   const parts = String(c.name || '').split(/\s*(?:\+|&|\/|,|\s+i\s+)\s*/).map(x => x.trim()).filter(Boolean);
@@ -1160,6 +1163,8 @@ function renderSettings() {
   $app.innerHTML = `${topBar('Ustawienia', { back: 1 })}<main>
   <div class="card"><b>🏷️ Nazwy ćwiczeń z biblioteki</b><p class="small muted">Zamień nazwy w planach podopiecznych na nazwy z biblioteki (z ilustracjami). Niepewne dopasowania zatwierdzasz sam.</p><button class="btn p w" onclick="go('#/unify')">Przejrzyj propozycje</button></div>
   ${Drive.settingsCard()}
+  <div class="card"><b>🔒 Dane osobowe (RODO)</b><p class="small muted">Na Dysku dane są rozdzielone: treningi, plany i pomiary leżą w <b>Trener/trener-dane.json</b> pod kodami (P01, P02…), a imiona, telefony, maile i daty urodzenia – osobno w <b>Trener/Prywatne</b>. Claude pracuje tylko na kodach. Imiona widzisz wyłącznie Ty, w aplikacji. Kod osoby znajdziesz na jej karcie.</p>
+  <p class="small muted" style="margin:0">W notatkach pisz o podopiecznych imieniem w mianowniku (np. „Ania”) – wtedy aplikacja sama podmieni je na kod. Numerów telefonów i adresów nie wpisuj do notatek.</p></div>
   <div class="card"><b>💾 Kopia zapasowa</b><p class="small muted">Ręczna kopia niezależna od Dysku. Eksport zapisuje plik .json w Pobranych – wyślij go sobie na maila/Dysk.${DB.lastBackup ? ' Ostatnia kopia: ' + fmtDate(DB.lastBackup) + '.' : ''}</p>
   <button class="btn p w" onclick="exportData()">Eksportuj kopię (.json)</button><div style="height:8px"></div>
   <button class="btn w" onclick="pickImport()">Wczytaj plik z danymi / kopię</button></div>
