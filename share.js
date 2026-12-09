@@ -19,6 +19,13 @@ const Share = (() => {
     return { format: FMT, cid: c.id, name: c.name, members: c.members || [], plans: c.plans.map(clean), sessions: c.sessions.filter(s => !s.live).map(clean),
       extraEx: clean(c.extraEx || []), warmup: clean(c.warmup || []), savedAt: new Date().toISOString(), by: isClient() ? 'client' : 'trainer' };
   }
+  // to, co faktycznie leży w pliku na Dysku: zamiast imion kody (privacy.js); tryb podopiecznego nie wymyśla nowych kodów
+  function wire(c, p) { const w = Privacy.pseudoFor(c, p, isClient()); if (c.code && w !== p) w.pseudo = 1; return w; }
+  function unwire(c, remote) {
+    if (!remote || !remote.pseudo) return remote;
+    if (isClient()) Privacy.learn(c, remote);
+    return Privacy.revealFor(c, remote);
+  }
   function snapshot(p) { return { plans: Object.fromEntries(p.plans.map(x => [x.id, clean(x)])), sessions: Object.fromEntries(p.sessions.map(x => [x.id, hash(x)])), warmup: hash(p.warmup), planOrder: p.plans.map(x => x.id) }; }
 
   // ---------------------------------------------------------- scalanie trójstronne
@@ -83,16 +90,22 @@ const Share = (() => {
   async function syncClient(c, interactive) {
     const t = await D().token(interactive, 'share');
     const fid = c.share.fileId;
-    const remote = await D().download(t, fid);
-    if (!remote || remote.format !== FMT) throw new Error('Nieprawidłowy plik udostępnienia');
+    const raw = await D().download(t, fid);
+    if (!raw || raw.format !== FMT) throw new Error('Nieprawidłowy plik udostępnienia');
+    if (!isClient()) Privacy.ensureCodes(DB);
+    const remote = unwire(c, raw);
+    const convert = !raw.pseudo && !!c.code; // plik sprzed zmiany (z imionami) – zapisujemy od razu w nowej wersji
     const before = hash(payload(c).plans) + hash(c.sessions);
     const { notes } = merge(c, remote);
     if (!isClient() && notes.length) { c.share.inbox = (c.share.inbox || []).concat(notes).slice(-200); }
     if (isClient() && notes.length) c.share.news = (c.share.news || 0) + notes.filter(n => !n.text.startsWith('🏋️')).length;
     const p = payload(c);
-    if (hash(p.plans) + hash(p.sessions) + hash(p.warmup) !== hash(remote.plans) + hash(remote.sessions) + hash(remote.warmup)) {
-      await D().upload(t, null, null, JSON.stringify(p), fid, { kind: 'share', savedAt: p.savedAt });
+    if (convert || hash(p.plans) + hash(p.sessions) + hash(p.warmup) !== hash(remote.plans) + hash(remote.sessions) + hash(remote.warmup)) {
+      await D().upload(t, null, null, JSON.stringify(wire(c, p)), fid, { kind: 'share', savedAt: p.savedAt });
       c.share.lastLocal = p.savedAt;
+    }
+    if (convert && !isClient()) { // nazwa pliku bez imienia
+      try { await D().api(`${D().API}/${fid}?fields=id`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: `podopieczny-${c.code}.json` }) }, t); } catch (e) { if (e.auth) throw e; }
     }
     c.share.base = snapshot(p); c.share.lastSync = new Date().toISOString(); c.share.error = '';
     if (hash(payload(c).plans) + hash(c.sessions) !== before) { DB.savedAt = new Date().toISOString(); }
@@ -123,7 +136,13 @@ const Share = (() => {
     const r = await D().api(D().API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Podopieczni', mimeType: 'application/vnd.google-apps.folder', parents: [parent] }) }, t);
     DB.shareFolder = (await r.json()).id; save(); return DB.shareFolder;
   }
-  function link(c) { return `${location.origin}${location.pathname.replace(/index\.html$/, '')}#/join/${c.share.fileId}/${encodeURIComponent(pickerKey())}`; }
+  // imiona jadą w samym linku (część po #, nie trafia na żaden serwer) – podopieczny widzi u siebie imiona, a plik na Dysku ma tylko kody
+  const b64 = o => btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const unb64 = s => { try { return JSON.parse(decodeURIComponent(escape(atob(String(s).replace(/-/g, '+').replace(/_/g, '/'))))); } catch (e) { return null; } };
+  function link(c) {
+    Privacy.ensureCodes(DB); Privacy.ensureAliases(c);
+    return `${location.origin}${location.pathname.replace(/index\.html$/, '')}#/join/${c.share.fileId}/${encodeURIComponent(pickerKey())}/${b64(Privacy.nameAliases(c))}`;
+  }
   function shareUi(c) {
     if (!Drive.connected) return modal(`<h3>Najpierw połącz Dysk Google</h3><p class="small muted">Plik podopiecznego będzie leżał na Twoim Dysku, w folderze Trener/Podopieczni. Połącz Dysk w Ustawieniach.</p><button class="btn p w" data-x>OK</button>`, (m, close) => m.querySelector('[data-x]').onclick = () => { close(); go('#/settings'); });
     if (!pickerKey()) return keyUi(() => shareUi(c));
@@ -136,7 +155,8 @@ const Share = (() => {
         const t = await D().token(true, 'share');
         const folder = await subFolder(t);
         const p = payload(c);
-        const f = await D().upload(t, folder, `podopieczny-${fold(c.name).replace(/[^a-z0-9]+/g, '-')}.json`, JSON.stringify(p), null, { kind: 'share', cid: c.id, savedAt: p.savedAt });
+        Privacy.ensureCodes(DB);
+        const f = await D().upload(t, folder, `podopieczny-${c.code}.json`, JSON.stringify(wire(c, p)), null, { kind: 'share', cid: c.id, savedAt: p.savedAt });
         for (const em of emails) await D().api(`${D().API}/${f.id}/permissions?sendNotificationEmail=false`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: 'writer', type: 'user', emailAddress: em }) }, t);
         c.share = { fileId: f.id, emails, since: new Date().toISOString(), base: snapshot(p), lastLocal: p.savedAt, inbox: [], seen: 0 };
         save(true); manageUi(c, true);
@@ -194,7 +214,13 @@ const Share = (() => {
   function clientBadge(c) { if (!c.share || !c.share.fileId) return ''; const n = (c.share.inbox || []).length - (c.share.seen || 0); return `<span class="chip ${n ? 'warn' : ''}" title="Udostępniony">🔗${n ? ' ' + n : ''}</span>`; }
 
   // ---------------------------------------------------------- podopieczny: dołączenie przez link
-  function renderJoin(fid, key) {
+  function renderJoin(fid, key, names) {
+    // podopieczny, który już ma plan, dostał nowy link (np. po zmianie formatu) – tylko uzupełniamy imiona
+    if (isClient() && names && DB.clients[0] && DB.clients[0].share && DB.clients[0].share.fileId === fid) {
+      const c = DB.clients[0], al = unb64(names);
+      if (al) { c.aliases = Object.assign({}, c.aliases || {}, al); const r = Privacy.revealFor(c, c); Object.assign(c, r); c.code = Object.keys(al).find(k => /^P\d+$/.test(k)) || c.code; save(true); }
+      return location.replace('#/c/' + c.id);
+    }
     const has = DB && DB.clients && DB.clients.length && !isClient();
     $app.innerHTML = `${topBar('Twój plan treningowy')}<main>
       <div class="card"><div style="font-size:40px">💪</div><h2 style="margin:6px 0">Witaj!</h2><p class="small muted">Trener udostępnił Ci plan treningowy. Zaloguj się kontem Google, na które dostałeś zaproszenie, a potem w okienku Google wybierz plik <b>„podopieczny-…”</b>. Robisz to tylko raz.</p>
@@ -202,7 +228,7 @@ const Share = (() => {
       ${has ? `<p class="small hl">Na tym telefonie są dane trenera. Dołączenie zastąpi je planem podopiecznego – nie rób tego na telefonie trenera.</p>` : ''}
       <button class="btn p w" id="jg">${D().tokenOk() ? '📂 Wybierz mój plik' : '🔑 Zaloguj się przez Google'}</button>
       <div id="jmsg" class="small" style="margin-top:10px"></div></div></main>`;
-    DB_join = { fid, key };
+    DB_join = { fid, key, names: names || '' };
     try { localStorage.setItem('trener-join', JSON.stringify(DB_join)); } catch (e) {}
     document.getElementById('jg').onclick = () => { if (!D().tokenOk()) return D().token(true, 'join'); openPicker(fid, key); };
     if (D().tokenOk() && sessionStorage.getItem('trener-join-auto') !== fid) { sessionStorage.setItem('trener-join-auto', fid); setTimeout(() => openPicker(fid, key), 300); }
@@ -219,21 +245,24 @@ const Share = (() => {
       if (view.setFileIds) view.setFileIds(fid); else view.setQuery('podopieczny');
       const picker = new google.picker.PickerBuilder().addView(view).setOAuthToken(D().token ? (await D().token(false)) : '').setDeveloperKey(decodeURIComponent(key || '')).setAppId(APP_ID).setLocale('pl')
         .setTitle('Wybierz swój plan: podopieczny-…').setCallback(async data => {
-          if (data.action === google.picker.Action.PICKED) { const id = data.docs && data.docs[0] && data.docs[0].id; await join(id || fid); }
+          if (data.action === google.picker.Action.PICKED) { const id = data.docs && data.docs[0] && data.docs[0].id; await join(id || fid, DB_join && DB_join.names); }
           else if (data.action === google.picker.Action.CANCEL) msg('Anulowano – kliknij przycisk jeszcze raz.');
         }).build();
       picker.setVisible(true); msg('');
     } catch (e) { msg(`<span class="hl">${esc(e.message || 'Błąd')}</span>`); }
   }
-  async function join(fid) {
+  async function join(fid, names) {
     const msg = t => { const el = document.getElementById('jmsg'); if (el) el.innerHTML = t; };
     try {
       msg('Pobieram plan…');
       const t = await D().token(false);
-      const p = await D().download(t, fid);
+      let p = await D().download(t, fid);
       if (!p || p.format !== FMT) throw new Error('To nie jest plik planu od trenera');
+      let al = null;
+      if (p.pseudo) { al = unb64(names || '') || {}; p = Privacy.revealFor({ aliases: al }, p); }
       const c = { id: p.cid, name: p.name, members: p.members || [], plans: clean(p.plans), sessions: clean(p.sessions), extraEx: clean(p.extraEx || []), warmup: clean(p.warmup || []), notes: [], docs: [], sheets: [], forms: [],
         share: { fileId: fid, base: snapshot(p), lastLocal: p.savedAt, lastSync: new Date().toISOString(), emails: [] } };
+      if (al) { c.aliases = al; c.code = Object.keys(al).find(k => /^P\d+$/.test(k)) || undefined; }
       DB = { app: 'trener', version: 1, mode: 'client', clients: [c], savedAt: new Date().toISOString() };
       localStorage.setItem(KEY, JSON.stringify(DB));
       localStorage.removeItem('trener-join'); D().fetchEmail(t);
@@ -241,7 +270,7 @@ const Share = (() => {
     } catch (e) { msg(`<span class="hl">${esc(e.auth ? 'Zaloguj się ponownie' : e.message)}</span>`); }
   }
   // po powrocie z logowania Google na ekran dołączenia
-  function resumeJoin() { try { const j = JSON.parse(localStorage.getItem('trener-join') || 'null'); if (j && !/^#\/join\//.test(location.hash) && D().tokenOk() && !isClient()) location.replace(`#/join/${j.fid}/${j.key}`); } catch (e) {} }
+  function resumeJoin() { try { const j = JSON.parse(localStorage.getItem('trener-join') || 'null'); if (j && !/^#\/join\//.test(location.hash) && D().tokenOk() && !isClient()) location.replace(`#/join/${j.fid}/${j.key}${j.names ? '/' + j.names : ''}`); } catch (e) {} }
 
   // ---------------------------------------------------------- start
   function init() {
@@ -251,5 +280,5 @@ const Share = (() => {
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && D().tokenOk()) syncAll(false); if (document.visibilityState === 'hidden' && isClient()) { clearTimeout(timer); if (D().tokenOk()) syncAll(false); } });
     window.addEventListener('online', () => schedule());
   }
-  return { isClient, shareUi, keyUi, manageUi, syncAll, syncNow: () => syncAll(true), schedule, bar, inboxUi, inboxCount, clientBadge, renderJoin, init, _join: join, _merge: merge, _payload: payload, _snapshot: snapshot, _planDiff: planDiff };
+  return { isClient, shareUi, keyUi, manageUi, syncAll, syncNow: () => syncAll(true), schedule, bar, inboxUi, inboxCount, clientBadge, renderJoin, init, _join: join, _link: link, _merge: merge, _payload: payload, _snapshot: snapshot, _planDiff: planDiff };
 })();

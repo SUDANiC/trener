@@ -6,6 +6,8 @@ const Drive = (() => {
   const REDIRECT = location.origin + location.pathname.replace(/index\.html$/, '');
   const SKEY = 'trener-drive';
   const FILE = 'trener-dane.json';
+  const PFILE = 'trener-osoby.json'; // dane osobowe (imiona, telefony, maile) – folder Trener/Prywatne
+  const PFOLDER = 'Prywatne';
   const API = 'https://www.googleapis.com/drive/v3/files';
   const UP = 'https://www.googleapis.com/upload/drive/v3/files';
   const KEEP_BACKUPS = 30;
@@ -104,10 +106,55 @@ const Drive = (() => {
     return (await api(url, { method: fileId ? 'PATCH' : 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body }, t)).json();
   }
   async function download(t, id) { return (await api(`${API}/${id}?alt=media`, {}, t)).json(); }
-  async function pruneBackups(t, folder) {
+
+  // ---------------------------------------------------------- dane osobowe w osobnym pliku (privacy.js)
+  async function privFolderId(t) {
+    if (st.privFolder) {
+      try { const j = await (await api(`${API}/${st.privFolder}?fields=id,trashed`, {}, t)).json(); if (!j.trashed) return st.privFolder; }
+      catch (e) { if (e.auth) throw e; }
+    }
+    const parent = await folderId(t);
+    const q = encodeURIComponent(`name='${PFOLDER}' and '${parent}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`);
+    const j = await (await api(`${API}?q=${q}&fields=files(id)&spaces=drive`, {}, t)).json();
+    if (j.files && j.files.length) st.privFolder = j.files[0].id;
+    else {
+      const r = await api(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: PFOLDER, mimeType: 'application/vnd.google-apps.folder', parents: [parent], description: 'Dane osobowe podopiecznych (imiona, kontakty). Tylko dla trenera.' }) }, t);
+      st.privFolder = (await r.json()).id;
+    }
+    persist();
+    return st.privFolder;
+  }
+  async function findPriv(t) {
+    const pf = await privFolderId(t);
+    const q = encodeURIComponent(`name='${PFILE}' and '${pf}' in parents and trashed=false`);
+    const j = await (await api(`${API}?q=${q}&fields=files(id)&orderBy=modifiedTime desc`, {}, t)).json();
+    return (j.files && j.files[0]) || null;
+  }
+  // pobranie danych z Dysku: plik treningowy + słownik osób, złożone tylko tutaj, na telefonie
+  async function pull(t, id) {
+    const pub = await download(t, id);
+    if (!pub || !pub.pseudo) return pub;
+    const f = await findPriv(t);
+    const priv = f ? await download(t, f.id) : null;
+    if (f) { st.privId = f.id; persist(); }
+    if (!priv) toast('⚠️ Nie znaleziono pliku z danymi osobowymi (Trener/Prywatne) – zamiast imion widać kody');
+    return Privacy.reveal(pub, priv);
+  }
+  const hashStr = s => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return h.toString(36) + ':' + s.length; };
+  // jednorazowo: stare kopie dzienne (z imionami) → Trener/Prywatne
+  async function moveOldBackups(t, folder) {
+    const pf = await privFolderId(t);
     const q = encodeURIComponent(`name contains 'kopia-' and '${folder}' in parents and trashed=false`);
+    const j = await (await api(`${API}?q=${q}&fields=files(id,name)&pageSize=200`, {}, t)).json();
+    for (const f of j.files || []) {
+      if (/^osoby-/.test(f.name)) continue;
+      await api(`${API}/${f.id}?addParents=${pf}&removeParents=${folder}&fields=id`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'stara-' + f.name }) }, t);
+    }
+  }
+  async function pruneBackups(t, folder, prefix) {
+    const q = encodeURIComponent(`name contains '${prefix || 'kopia-'}' and '${folder}' in parents and trashed=false`);
     const j = await (await api(`${API}?q=${q}&fields=files(id,name)&orderBy=name desc&pageSize=200`, {}, t)).json();
-    for (const f of (j.files || []).slice(KEEP_BACKUPS)) await api(`${API}/${f.id}`, { method: 'DELETE' }, t).catch(() => {});
+    for (const f of (j.files || []).filter(f => f.name.startsWith(prefix || 'kopia-')).slice(KEEP_BACKUPS)) await api(`${API}/${f.id}`, { method: 'DELETE' }, t).catch(() => {});
   }
   async function fetchEmail(t) {
     try { const j = await (await api('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)', {}, t)).json(); st.email = j.user && j.user.emailAddress; persist(); } catch (e) {}
@@ -136,10 +183,28 @@ const Drive = (() => {
       }
       const sa = DB.savedAt || new Date().toISOString();
       if (!DB.savedAt) DB.savedAt = sa;
-      const content = JSON.stringify(DB);
-      const res = await upload(t, folder, FILE, content, st.fileId, { savedAt: sa });
+      // dane osobowe osobno: najpierw słownik (Trener/Prywatne), potem plik treningowy z kodami
+      const { pub, priv } = Privacy.split(DB);
+      if (priv && !Privacy.check(DB, pub, priv)) console.warn('Prywatność: złożenie danych różni się od oryginału');
+      const content = JSON.stringify(pub);
+      const pcontent = priv ? JSON.stringify(priv) : null;
+      const day = new Date().toISOString().slice(0, 10);
+      if (priv && !DB.privMissing) {
+        const pf = await privFolderId(t);
+        if (!st.privId) { const f = await findPriv(t); st.privId = f ? f.id : null; }
+        const ph = hashStr(pcontent);
+        if (ph !== st.privHash || !st.privId) {
+          const r = await upload(t, pf, PFILE, pcontent, st.privId, { kind: 'people' });
+          st.privId = r.id; st.privHash = ph; persist();
+        }
+        if (st.privBackupDay !== day) {
+          await upload(t, pf, `osoby-kopia-${day}.json`, pcontent, null, { kind: 'backup' });
+          st.privBackupDay = day; pruneBackups(t, pf, 'osoby-kopia-').catch(() => {});
+        }
+      }
+      const res = await upload(t, folder, FILE, content, st.fileId, { savedAt: sa, pseudo: priv ? '1' : '' });
       st.fileId = res.id; st.synced = sa; st.lastSync = new Date().toISOString();
-      const day = st.lastSync.slice(0, 10);
+      if (priv && !DB.privacyMoved) { await moveOldBackups(t, folder); DB.privacyMoved = true; st.backupDay = null; }
       if (st.backupDay !== day) {
         await upload(t, folder, `kopia-${day}.json`, content, null, { kind: 'backup' });
         st.backupDay = day; pruneBackups(t, folder).catch(() => {});
@@ -163,11 +228,14 @@ const Drive = (() => {
       if (!f) return push(false, true);
       st.fileId = f.id; persist();
       const rs = (f.appProperties && f.appProperties.savedAt) || '';
-      if (!DB || (rs > (DB.savedAt || '') && !dirty())) {
-        adopt(await download(t, f.id)); setState('ok'); render(); toast('Pobrano najnowsze dane z Dysku');
+      const remotePseudo = !!(f.appProperties && f.appProperties.pseudo);
+      const needCodes = DB && DB.mode !== 'client' && remotePseudo && DB.clients.some(c => !c.self && !c.code);
+      if (!DB || (rs > (DB.savedAt || '') && !dirty()) || (needCodes && !dirty() && rs === (DB.savedAt || ''))) {
+        adopt(await pull(t, f.id)); setState('ok'); render(); toast('Pobrano najnowsze dane z Dysku');
       } else if (dirty() && rs && st.synced && rs > st.synced && rs !== DB.savedAt) {
         conflict(rs);
       } else if (dirty()) push(false);
+      else if (!remotePseudo && DB && DB.mode !== 'client' && rs === (DB.savedAt || '')) push(false, true); // jednorazowo: zapis w nowym formacie (bez danych osobowych)
       else setState('ok');
     } catch (e) { lastError = e.auth ? '' : e.message; setState(e.auth ? 'auth' : 'error'); }
   }
@@ -181,7 +249,7 @@ const Drive = (() => {
         close();
         if (b.dataset.c === 'push') return push(true, true);
         if (b.dataset.c === 'pull') {
-          try { const t = await getToken(true, 'sync'); adopt(await download(t, st.fileId)); lastError = ''; setState('ok'); render(); toast('Pobrano dane z Dysku'); }
+          try { const t = await getToken(true, 'sync'); adopt(await pull(t, st.fileId)); lastError = ''; setState('ok'); render(); toast('Pobrano dane z Dysku'); }
           catch (e) { lastError = e.message; setState('error'); }
         }
       });
@@ -195,7 +263,7 @@ const Drive = (() => {
       fetchEmail(t);
       const folder = await folderId(t), f = await findMain(t, folder);
       const localHasData = DB && DB.clients && DB.clients.length;
-      if (f && !localHasData) { st.fileId = f.id; adopt(await download(t, f.id)); setState('ok'); render(); toast('Połączono – dane pobrane z Dysku'); return; }
+      if (f && !localHasData) { st.fileId = f.id; adopt(await pull(t, f.id)); setState('ok'); render(); toast('Połączono – dane pobrane z Dysku'); return; }
       if (f && localHasData) {
         st.fileId = f.id; persist(); setState('pending');
         modal(`<h3>Na Dysku są już dane</h3><p class="small muted">Ostatnia zmiana: ${esc(new Date(f.modifiedTime).toLocaleString('pl-PL'))}. Co zrobić?</p>
@@ -204,7 +272,7 @@ const Drive = (() => {
           m.querySelectorAll('[data-c]').forEach(b => b.onclick = async () => {
             close();
             if (b.dataset.c === 'push') return push(false, true);
-            try { adopt(await download(t, f.id)); setState('ok'); render(); toast('Dane pobrane z Dysku'); } catch (e) { lastError = e.message; setState('error'); }
+            try { adopt(await pull(t, f.id)); setState('ok'); render(); toast('Dane pobrane z Dysku'); } catch (e) { lastError = e.message; setState('error'); }
           });
         });
         return;
