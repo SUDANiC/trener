@@ -127,13 +127,23 @@ function reorderModal(title, items, onSave) {
   const draw = m => {
     let g = 0, cur = null; const grp = list.map((_, i) => { if (i > 0 && link[i - 1]) return cur; cur = link[i] ? 'g' + (++g) : null; return cur; });
     const labels = ssLabelsFor(grp);
-    m.innerHTML = `<h3>${esc(title)}</h3><div class="small muted" style="margin-bottom:8px">Strzałkami zmieniasz kolejność. 🔗 łączy ćwiczenie z następnym w superserię.</div>
+    m.innerHTML = `<h3>${esc(title)}</h3><div class="small muted" style="margin-bottom:8px">Strzałkami zmieniasz kolejność – superseria przesuwa się w całości, a ćwiczenie spoza niej przeskakuje ją. 🔗 łączy ćwiczenie z następnym w superserię.</div>
     ${list.map((it, i) => `<div class="row" style="padding:8px 0;${i ? 'border-top:1px solid var(--line)' : ''}${grp[i] ? ';border-left:3px solid #c084fc;padding-left:8px' : ''}">
       <div class="grow"><div style="font-weight:600">${labels[i] ? `<span style="color:#c084fc">${labels[i]}</span> ` : ''}${esc(it.label)}</div>${it.sub ? `<div class="tiny muted">${esc(it.sub)}</div>` : ''}</div>
       <button class="ib" data-mv="${i}:-1" ${i === 0 ? 'disabled style="opacity:.3"' : ''}>▲</button><button class="ib" data-mv="${i}:1" ${i === list.length - 1 ? 'disabled style="opacity:.3"' : ''}>▼</button>
       ${i < list.length - 1 ? `<button class="ib" data-ln="${i}" style="${link[i] ? 'background:rgba(192,132,252,.25)' : ''}">🔗</button>` : '<span style="width:40px"></span>'}</div>`).join('')}
     <div style="height:12px"></div><div class="row"><button class="btn grow" data-x>Anuluj</button><button class="btn p grow" data-y>Zapisz</button></div>`;
-    m.querySelectorAll('[data-mv]').forEach(b => b.onclick = () => { const [i, d] = b.dataset.mv.split(':').map(Number), j = i + d; if (j < 0 || j >= list.length) return; [list[i], list[j]] = [list[j], list[i]]; const lo = Math.min(i, j); link[lo] = false; if (lo > 0) link[lo - 1] = false; if (lo + 1 < link.length) link[lo + 1] = false; draw(m); });
+    m.querySelectorAll('[data-mv]').forEach(b => b.onclick = () => { // superseria przesuwa się jako blok, pojedyncze ćwiczenie przeskakuje ją w całości
+      const [i, d] = b.dataset.mv.split(':').map(Number);
+      const blocks = []; list.forEach((it, k) => { if (k > 0 && link[k - 1]) blocks[blocks.length - 1].push(k); else blocks.push([k]); });
+      const bi = blocks.findIndex(bl => bl.includes(i)), bl = blocks[bi], pos = bl.indexOf(i);
+      if (bl.length > 1 && pos + d >= 0 && pos + d < bl.length) { const j = i + d; [list[i], list[j]] = [list[j], list[i]]; return draw(m); } // zamiana w obrębie superserii
+      const bj = bi + d; if (bj < 0 || bj >= blocks.length) return;
+      [blocks[bi], blocks[bj]] = [blocks[bj], blocks[bi]];
+      const nl = [], nk = [];
+      for (const g2 of blocks) g2.forEach((k, x) => { nl.push(list[k]); nk.push(x < g2.length - 1); });
+      list = nl; link = nk; draw(m);
+    });
     m.querySelectorAll('[data-ln]').forEach(b => b.onclick = () => { const i = +b.dataset.ln; link[i] = !link[i]; draw(m); });
     m.querySelector('[data-x]').onclick = () => m.parentNode.remove();
     m.querySelector('[data-y]').onclick = () => { m.parentNode.remove(); const suf = nid().slice(-5); onSave(list.map(it => it.i), grp.map(g2 => g2 ? g2 + '-' + suf : null)); };
@@ -296,6 +306,30 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-act="back"]'); if (b) { history.length > 1 ? history.back() : go('#/'); }
 });
 function render() {
+  renderRoute();
+  liveBanner();
+}
+// baner „trwa trening” na innych ekranach – dotknięcie wraca do rozpoczętego treningu
+function liveBanner() {
+  const old = document.getElementById('livebar'); if (old) old.remove();
+  if (!DB || !DB.clients) return;
+  const h = (location.hash || '#/').slice(1).split('/').filter(Boolean);
+  const live = [];
+  for (const c of DB.clients) for (const s of c.sessions || []) if (s.live && !(h[0] === 'c' && h[1] === c.id && h[2] === 'w' && h[3] === s.id)) live.push([c, s]);
+  if (!live.length) return;
+  const top = $app.querySelector('.top'); if (!top) return;
+  const name = (c, s) => { const ids = s.planIds ? Object.values(s.planIds) : [s.planId]; return ids.map(id => { const p = plan(c, id); return p ? p.name : ''; }).filter(Boolean).join(' + ') || 'trening'; };
+  const mins = s => s.start ? Math.max(0, Math.round((Date.now() - s.start) / 60000)) : null;
+  const bar = document.createElement('div'); bar.id = 'livebar';
+  bar.style.cssText = 'position:sticky;top:56px;z-index:19;margin:0;padding:0 12px 6px;background:rgba(15,17,21,.92);backdrop-filter:blur(10px)';
+  bar.innerHTML = live.map(([c, s]) => `<button class="card row" data-live="${c.id}/${s.id}" style="width:100%;text-align:left;margin:6px 0 0;border-color:var(--accent);background:rgba(59,130,246,.14)">
+    <span style="font-size:20px">🏋️</span><div class="grow" style="min-width:0"><div class="small" style="font-weight:700">Trwa trening${mins(s) != null ? ` · ${mins(s)} min` : ''}</div>
+    <div class="tiny muted ell">${Share.isClient() ? '' : esc(c.name) + ' · '}${esc(name(c, s))}</div></div><span class="small" style="color:var(--accent);font-weight:700;flex:none">Wróć ›</span></button>`).join('');
+  top.after(bar);
+  bar.querySelectorAll('[data-live]').forEach(b => b.onclick = () => go('#/c/' + b.dataset.live.split('/')[0] + '/w/' + b.dataset.live.split('/')[1]));
+}
+new MutationObserver(() => { if (!document.getElementById('livebar')) liveBanner(); }).observe($app, { childList: true }); // ekrany odświeżane bez routera
+function renderRoute() {
   const h = (location.hash || '#/').slice(1).split('/').filter(Boolean).map(decodeURIComponent);
   if (h[0] === 'join') { window.scrollTo(0, 0); return Share.renderJoin(h[1], h[2] || '', h[3] || ''); }
   if (!DB) return renderWelcome();
