@@ -90,27 +90,36 @@ const Share = (() => {
   async function syncClient(c, interactive) {
     const t = await D().token(interactive, 'share');
     const fid = c.share.fileId;
-    const raw = await D().download(t, fid);
-    if (!raw || raw.format !== FMT) throw new Error('Nieprawidłowy plik udostępnienia');
     if (!isClient()) Privacy.ensureCodes(DB);
-    const remote = unwire(c, raw);
-    const convert = !raw.pseudo && !!c.code; // plik sprzed zmiany (z imionami) – zapisujemy od razu w nowej wersji
     const before = hash(payload(c).plans) + hash(c.sessions);
-    const { notes } = merge(c, remote);
-    if (!isClient() && notes.length) { c.share.inbox = (c.share.inbox || []).concat(notes).slice(-200); }
-    if (isClient() && notes.length) c.share.news = (c.share.news || 0) + notes.filter(n => !n.text.startsWith('🏋️')).length;
-    const p = payload(c);
-    if (convert || hash(p.plans) + hash(p.sessions) + hash(p.warmup) !== hash(remote.plans) + hash(remote.sessions) + hash(remote.warmup)) {
+    let all = [], p = null, convert = false;
+    // kilka telefonów (np. para) może zapisać plik prawie w tej samej chwili – wtedy jeden zapis nadpisałby drugi.
+    // Po wysłaniu sprawdzamy, czy na Dysku leży nasza wersja; jeśli nie, scalamy jeszcze raz (baza bez zmian, więc nic nie ginie).
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const raw = await D().download(t, fid);
+      if (!raw || raw.format !== FMT) throw new Error('Nieprawidłowy plik udostępnienia');
+      const remote = unwire(c, raw);
+      convert = convert || (!raw.pseudo && !!c.code); // plik sprzed zmiany (z imionami) – zapisujemy od razu w nowej wersji
+      const { notes } = merge(c, remote);
+      for (const n of notes) if (!all.some(x => x.text === n.text)) all.push(n);
+      p = payload(c);
+      if (!(convert || hash(p.plans) + hash(p.sessions) + hash(p.warmup) !== hash(remote.plans) + hash(remote.sessions) + hash(remote.warmup))) break;
       await D().upload(t, null, null, JSON.stringify(wire(c, p)), fid, { kind: 'share', savedAt: p.savedAt });
       c.share.lastLocal = p.savedAt;
+      if (convert && !isClient()) { // nazwa pliku bez imienia
+        try { await D().api(`${D().API}/${fid}?fields=id`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: `podopieczny-${c.code}.json` }) }, t); } catch (e) { if (e.auth) throw e; }
+      }
+      convert = false;
+      await new Promise(r => setTimeout(r, 1500 + Math.random() * 1500));
+      const check = await D().download(t, fid);
+      if (check && check.savedAt === p.savedAt) break; // na Dysku jest nasza wersja
     }
-    if (convert && !isClient()) { // nazwa pliku bez imienia
-      try { await D().api(`${D().API}/${fid}?fields=id`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: `podopieczny-${c.code}.json` }) }, t); } catch (e) { if (e.auth) throw e; }
-    }
+    if (!isClient() && all.length) { c.share.inbox = (c.share.inbox || []).concat(all).slice(-200); }
+    if (isClient() && all.length) c.share.news = (c.share.news || 0) + all.filter(n => !n.text.startsWith('🏋️')).length;
     c.share.base = snapshot(p); c.share.lastSync = new Date().toISOString(); c.share.error = '';
     if (hash(payload(c).plans) + hash(c.sessions) !== before) { DB.savedAt = new Date().toISOString(); }
     try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) {}
-    return notes.length;
+    return all.length;
   }
   async function syncAll(interactive) {
     if (busy || !DB || !navigator.onLine) return;
