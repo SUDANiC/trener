@@ -649,8 +649,30 @@ function sessionSummary(c, s) {
 function clientHistory(c) {
   const ss = sortedSessions(c);
   if (!ss.length) return `<div class="empty">Brak zapisanych treningów</div>`;
-  return ss.map(s => { const a = s.entries.reduce((n, e) => n + e.sets.filter(x => x.amb && !x.dup).length, 0);
-    return `<div class="card" onclick="go('#/c/${c.id}/s/${s.id}')"><div class="row"><div class="grow"><div style="font-weight:700">${esc(sessTitle(s, c))}</div><div class="tiny muted">${sessWhen(s, c)}</div></div>${a ? `<span class="chip warn">${a} ?</span>` : ''}</div><div style="margin-top:6px">${sessionSummary(c, s)}</div></div>`; }).join('');
+  const card = s => { const a = s.entries.reduce((n, e) => n + e.sets.filter(x => x.amb && !x.dup).length, 0);
+    return `<div class="card" onclick="go('#/c/${c.id}/s/${s.id}')"><div class="row"><div class="grow"><div style="font-weight:700">${esc(sessTitle(s, c))}</div><div class="tiny muted">${sessWhen(s, c)}</div></div>${a ? `<span class="chip warn">${a} ?</span>` : ''}</div><div style="margin-top:6px">${sessionSummary(c, s)}</div></div>`; };
+  return pairDays(c, ss).map(g => g.length > 1 ? pairDayCard(c, g) : card(g[0])).join('');
+}
+// para trenująca na dwóch telefonach: osobne treningi różnych osób z tego samego dnia pokazujemy razem
+const dayKey = s => { const d = new Date(s.date); return d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate(); };
+function pairDays(c, ss) {
+  if ((c.members || []).length < 2) return ss.map(s => [s]);
+  const one = s => s.date && !s.live && s.member && !(s.members && s.members.length > 1);
+  const used = new Set(), out = [];
+  for (const s of ss) {
+    if (used.has(s)) continue; used.add(s);
+    if (!one(s)) { out.push([s]); continue; }
+    const g = [s];
+    for (const o of ss) if (!used.has(o) && one(o) && dayKey(o) === dayKey(s) && !g.some(x => x.member === o.member)) { g.push(o); used.add(o); }
+    out.push(g.sort((a, b) => c.members.indexOf(a.member) - c.members.indexOf(b.member)));
+  }
+  return out;
+}
+function pairDayCard(c, g) {
+  const hm = s => { const t = s.start || s.date; return t ? new Date(t).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' }) : ''; };
+  return `<div class="card"><div style="font-weight:700">👥 Ten sam dzień · ${esc(fmtDate(g[0].date))}</div><div class="tiny muted" style="margin-bottom:8px">Każda osoba zapisała trening na swoim telefonie</div>
+    <div class="mgrid">${g.map(s => { const p = plan(c, s.planId);
+      return `<div class="card" style="margin:0;background:var(--card2);padding:10px;min-width:0;overflow-wrap:anywhere" onclick="go('#/c/${c.id}/s/${s.id}')">${memberChip(c, s.member)}<div class="small" style="font-weight:700;margin-top:4px">${esc(p ? p.name : 'Trening')}</div><div class="tiny muted">start ${hm(s)}</div><div style="margin-top:6px">${sessionSummary(c, s)}</div></div>`; }).join('')}</div></div>`;
 }
 function clientWarmup(c) {
   return `<div class="card">${c.warmup.map((w, i) => `<div class="list-i"><div class="grow"><div>${esc(w.name)}</div>${w.dose ? `<div class="tiny muted">${esc(w.dose)}</div>` : ''}</div>${w.link ? `<a href="${esc(w.link)}" target="_blank" rel="noopener">▶</a>` : ''}<button class="ib" data-wi="${i}">⋯</button></div>`).join('') || '<div class="muted small">Brak ćwiczeń rozgrzewki</div>'}</div>
