@@ -163,7 +163,7 @@ const Drive = (() => {
   // ---------------------------------------------------------- synchronizacja
   function writeLocal() { try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) {} }
   function adopt(remote) {
-    DB = remote; st.synced = DB.savedAt || ''; persist(); writeLocal();
+    DB = remote; st.synced = DB.savedAt || ''; st.base = Merge.snap(DB); persist(); writeLocal();
     if (typeof Migrate !== 'undefined' && Migrate.run()) save(true);
   }
   async function push(interactive, force) {
@@ -179,12 +179,16 @@ const Drive = (() => {
         const m = await (await api(`${API}/${st.fileId}?fields=appProperties,trashed`, {}, t)).json();
         const rs = m.appProperties && m.appProperties.savedAt;
         if (m.trashed) st.fileId = null;
-        else if (rs && st.synced && rs > st.synced && rs !== DB.savedAt) { busy = false; return conflict(rs); }
+        else if (rs && st.synced && rs > st.synced && rs !== DB.savedAt) {
+          if (!st.base) { busy = false; return conflict(rs); } // pierwszy raz po aktualizacji – brak odcisku, pytamy jak dawniej
+          await autoMerge(t);
+        }
       }
       const sa = DB.savedAt || new Date().toISOString();
       if (!DB.savedAt) DB.savedAt = sa;
       // dane osobowe osobno: najpierw słownik (Trener/Prywatne), potem plik treningowy z kodami
       const { pub, priv } = Privacy.split(DB);
+      const base = Merge.snap(DB);
       if (priv && !Privacy.check(DB, pub, priv)) console.warn('Prywatność: złożenie danych różni się od oryginału');
       const content = JSON.stringify(pub);
       const pcontent = priv ? JSON.stringify(priv) : null;
@@ -203,7 +207,7 @@ const Drive = (() => {
         }
       }
       const res = await upload(t, folder, FILE, content, st.fileId, { savedAt: sa, pseudo: priv ? '1' : '' });
-      st.fileId = res.id; st.synced = sa; st.lastSync = new Date().toISOString();
+      st.fileId = res.id; st.synced = sa; st.base = base; st.lastSync = new Date().toISOString();
       if (priv && !DB.privacyMoved) { await moveOldBackups(t, folder); DB.privacyMoved = true; st.backupDay = null; }
       if (st.backupDay !== day) {
         await upload(t, folder, `kopia-${day}.json`, content, null, { kind: 'backup' });
@@ -233,11 +237,21 @@ const Drive = (() => {
       if (!DB || (rs > (DB.savedAt || '') && !dirty()) || (needCodes && !dirty() && rs === (DB.savedAt || ''))) {
         adopt(await pull(t, f.id)); setState('ok'); render(); toast('Pobrano najnowsze dane z Dysku');
       } else if (dirty() && rs && st.synced && rs > st.synced && rs !== DB.savedAt) {
-        conflict(rs);
+        if (!st.base) conflict(rs);
+        else push(false); // push sam połączy zmiany z Dysku i z telefonu
       } else if (dirty()) push(false);
       else if (!remotePseudo && DB && DB.mode !== 'client' && rs === (DB.savedAt || '')) push(false, true); // jednorazowo: zapis w nowym formacie (bez danych osobowych)
       else setState('ok');
     } catch (e) { lastError = e.auth ? '' : e.message; setState(e.auth ? 'auth' : 'error'); }
+  }
+  // zmiany w dwóch miejscach: łączymy po cichu (merge.js) zamiast pytać „telefon czy Dysk?”
+  async function autoMerge(t) {
+    const remote = await pull(t, st.fileId);
+    const r = Merge.run(DB, remote, st.base);
+    DB = r.db; DB.savedAt = new Date().toISOString(); writeLocal();
+    if (typeof Migrate !== 'undefined') Migrate.run();
+    render();
+    toast(r.both ? `🔀 Połączono zmiany z Dysku i z telefonu (w ${r.both} ${r.both === 1 ? 'miejscu' : 'miejscach'} zostawiono wersję z tego urządzenia)` : '🔀 Połączono zmiany z Dysku i z telefonu');
   }
   function conflict(remoteSavedAt) {
     lastError = 'Konflikt danych'; setState('error');
