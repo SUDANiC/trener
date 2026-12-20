@@ -271,8 +271,10 @@ const Share = (() => {
     if (r) r.onclick = () => { try { const j = JSON.parse(localStorage.getItem('trener-join')); location.hash = `#/join/${j.fid}/${j.key}${j.names ? '/' + j.names : ''}`; } catch (e) { toast('Wklej link jeszcze raz'); } };
     el.querySelector('[data-jpaste]').onclick = async () => {
       let clip = ''; try { clip = await navigator.clipboard.readText(); } catch (e) {}
-      prompt2('Link od trenera', [{ k: 'l', label: 'Wklej całą wiadomość albo sam link', v: /#\/join\//.test(clip) ? clip : '', type: 'area' }], o => {
-        const m = String(o.l || '').match(/#\/join\/[^\s]+/);
+      prompt2('Link od trenera', [{ k: 'l', label: 'Wklej całą wiadomość albo sam link', v: /join/i.test(clip) ? clip : '', type: 'area' }], o => {
+        // Messenger/Facebook potrafią podać link „zakodowany” (l.facebook.com/l.php?u=https%3A…%23%2Fjoin%2F…)
+        let t = String(o.l || ''); for (let i = 0; i < 3 && !/#\/join\//.test(t); i++) { try { t = decodeURIComponent(t); } catch (e) { t = t.replace(/%23/gi, '#').replace(/%2F/gi, '/'); } }
+        const m = t.match(/#\/join\/[^\s&"'<>]+/);
         if (!m) return toast('Nie widzę linku do planu – skopiuj całą wiadomość od trenera');
         location.hash = m[0];
       });
