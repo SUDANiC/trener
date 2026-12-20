@@ -275,7 +275,7 @@ const Share = (() => {
         // Messenger/Facebook potrafią podać link „zakodowany” (l.facebook.com/l.php?u=https%3A…%23%2Fjoin%2F…)
         let t = String(o.l || ''); for (let i = 0; i < 3 && !/#\/join\//.test(t); i++) { try { t = decodeURIComponent(t); } catch (e) { t = t.replace(/%23/gi, '#').replace(/%2F/gi, '/'); } }
         const m = t.match(/#\/join\/[^\s&"'<>]+/);
-        if (!m) return toast('Nie widzę linku do planu – skopiuj całą wiadomość od trenera');
+        if (!m) return modal(`<h3>Nie widzę linku do planu</h3><p class="small muted">${/github\.io|trener/i.test(t) ? 'Wklejony tekst ma tylko adres aplikacji, bez końcówki <b>#/join/…</b>. Messenger czasem ją ucina – poproś trenera, żeby wysłał link jeszcze raz SMS-em albo WhatsAppem i skopiuj całą wiadomość.' : 'Skopiuj całą wiadomość od trenera (przytrzymaj ją → Kopiuj) i wklej tutaj.'}</p><button class="btn p w" data-x>OK</button>`, (mm, close) => mm.querySelector('[data-x]').onclick = close);
         location.hash = m[0];
       });
     };
