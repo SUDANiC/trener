@@ -174,7 +174,7 @@ const Share = (() => {
   }
   function manageUi(c, fresh) {
     const L = link(c);
-    const msg = `Cześć! Tu Twój plan treningowy w aplikacji Trener 💪\n1) Otwórz link w Chrome: ${L}\n2) Zaloguj się kontem Google (${c.share.emails.join(' / ')})\n3) W okienku Google wybierz plik „podopieczny-…” – tylko raz.\nPotem dodaj aplikację do ekranu głównego. Twoje treningi będą się same zapisywać u mnie.`;
+    const msg = `Cześć! Tu Twój plan treningowy w aplikacji Trener 💪\n1) Skopiuj link i otwórz go w Chrome (nie w Messengerze – tam Google blokuje logowanie): ${L}\n2) Zaloguj się kontem Google (${c.share.emails.join(' / ')})\n3) W okienku Google wybierz plik „podopieczny-…” – tylko raz.\nPotem dodaj aplikację do ekranu głównego. Twoje treningi będą się same zapisywać u mnie.`;
     modal(`<h3>${fresh ? '✅ Udostępniono' : '🔗 Udostępnianie'}: ${esc(c.name)}</h3>
       <p class="small muted">Plik leży na Twoim Dysku (Trener/Podopieczni) i widzi go tylko: <b>${c.share.emails.map(esc).join(', ')}</b>. Podopieczny trenuje w aplikacji, a zmiany wracają do Ciebie z powiadomieniem.</p>
       <div class="card small" style="background:var(--card2)">⚠️ Dopisz ten Gmail w Google Cloud → Ekran zgody OAuth → <b>Użytkownicy testowi</b>, inaczej Google zablokuje logowanie.</div>
@@ -204,6 +204,7 @@ const Share = (() => {
     if (!DB) return '<div id="share-bar"></div>';
     if (isClient()) {
       const c = DB.clients[0], s = c && c.share; if (!s) return '<div id="share-bar"></div>';
+      if (inApp()) return `<div class="card" id="share-bar" style="border-color:var(--warn)"><b>⚠️ Otwórz aplikację w Chrome</b><div class="small muted">Jesteś w przeglądarce komunikatora (np. Messengera) – tu Google nie pozwala się zalogować, więc treningi nie dotrą do trenera. Otwórz aplikację Trener w Chrome i wybierz „📋 Wklej link od trenera”, wklejając wiadomość od trenera. Nie zapisuj tu treningów.</div></div>`;
       const pend = s.base && (hash(c.plans.map(x => s.base.plans[x.id] ? hash(x) === hash(s.base.plans[x.id]) : false).join()) !== hash(c.plans.map(() => true).join()) || c.sessions.some(x => !x.live && !s.base.sessions[x.id]));
       if (s.error === 'auth' && !pend) return `<div id="share-bar" class="tiny muted" style="margin:-4px 2px 10px" onclick="Share.syncNow()">☁️ Zaloguj się, aby pobrać zmiany od trenera ›</div>`;
       if (s.error === 'auth') return `<div class="card" id="share-bar" style="border-color:var(--warn)" onclick="Share.syncNow()"><b>🔑 Zaloguj się, aby wysłać treningi trenerowi</b><div class="small muted">Treningi są zapisane na telefonie i wyślą się po zalogowaniu.</div></div>`;
@@ -223,6 +224,18 @@ const Share = (() => {
   function clientBadge(c) { if (!c.share || !c.share.fileId) return ''; const n = (c.share.inbox || []).length - (c.share.seen || 0); return `<span class="chip ${n ? 'warn' : ''}" title="Udostępniony">🔗${n ? ' ' + n : ''}</span>`; }
 
   // ---------------------------------------------------------- podopieczny: dołączenie przez link
+  // przeglądarki wbudowane w komunikatory: Google blokuje w nich logowanie, a ich pamięć jest osobna od Chrome
+  const inApp = () => /FBAN|FBAV|FB_IAB|FBIOS|Messenger|Instagram|Line\/|MicroMessenger|Snapchat|TikTok|; wv\)/i.test(navigator.userAgent || '');
+  function inAppCard() {
+    return `<div class="card" id="inapp" style="border-color:var(--warn)"><b>⚠️ Otwórz ten link w Chrome</b>
+      <div class="small" style="margin:6px 0 10px">Link otworzył się w przeglądarce komunikatora (np. Messengera). Google nie pozwala się tu zalogować, a plan zapisany tutaj nie będzie widoczny w Chrome.</div>
+      <div class="small muted" style="margin-bottom:10px">Kliknij <b>⋯</b> w prawym górnym rogu → <b>Otwórz w Chrome / w przeglądarce</b>. Albo skopiuj link i w aplikacji Trener w Chrome wybierz „Wklej link od trenera”.</div>
+      <button class="btn p w" data-cplink>📋 Kopiuj link</button></div>`;
+  }
+  function bindInApp() {
+    const b = document.querySelector('[data-cplink]'); if (!b) return;
+    b.onclick = async () => { try { await navigator.clipboard.writeText(location.href); toast('Skopiowano – wklej w Chrome'); } catch (e) { prompt2('Skopiuj link', [{ k: 'x', label: 'Link', v: location.href, type: 'area' }], () => {}); } };
+  }
   function renderJoin(fid, key, names) {
     // podopieczny, który już ma plan, dostał nowy link (np. po zmianie formatu) – tylko uzupełniamy imiona
     if (isClient() && names && DB.clients[0] && DB.clients[0].share && DB.clients[0].share.fileId === fid) {
@@ -231,12 +244,13 @@ const Share = (() => {
       return location.replace('#/c/' + c.id);
     }
     const has = DB && DB.clients && !isClient() && DB.clients.some(c => !c.self && ((c.plans || []).length || (c.sessions || []).length));
-    $app.innerHTML = `${topBar('Twój plan treningowy')}<main>
+    $app.innerHTML = `${topBar('Twój plan treningowy')}<main>${inApp() ? inAppCard() : ''}
       <div class="card"><div style="font-size:40px">💪</div><h2 style="margin:6px 0">Witaj!</h2><p class="small muted">Trener udostępnił Ci plan treningowy. Zaloguj się kontem Google, na które dostałeś zaproszenie, a potem w okienku Google wybierz plik <b>„podopieczny-…”</b>. Robisz to tylko raz.</p>
       <p class="small muted">Twoje dane trafiają tylko do trenera – na jego Dysk Google. Aplikacja nie ma dostępu do innych Twoich plików.</p>
       ${has ? `<p class="small hl">Na tym telefonie są dane trenera. Dołączenie zastąpi je planem podopiecznego – nie rób tego na telefonie trenera.</p>` : ''}
       <button class="btn p w" id="jg">${D().tokenOk() ? '📂 Wybierz mój plik' : '🔑 Zaloguj się przez Google'}</button>
       <div id="jmsg" class="small" style="margin-top:10px"></div></div></main>`;
+    bindInApp();
     DB_join = { fid, key, names: names || '' };
     try { localStorage.setItem('trener-join', JSON.stringify(DB_join)); } catch (e) {}
     document.getElementById('jg').onclick = () => { if (!D().tokenOk()) return D().token(true, 'join'); openPicker(fid, key); };
@@ -257,9 +271,11 @@ const Share = (() => {
     if (r) r.onclick = () => { try { const j = JSON.parse(localStorage.getItem('trener-join')); location.hash = `#/join/${j.fid}/${j.key}${j.names ? '/' + j.names : ''}`; } catch (e) { toast('Wklej link jeszcze raz'); } };
     el.querySelector('[data-jpaste]').onclick = async () => {
       let clip = ''; try { clip = await navigator.clipboard.readText(); } catch (e) {}
-      prompt2('Link od trenera', [{ k: 'l', label: 'Wklej całą wiadomość albo sam link', v: /#\/join\//.test(clip) ? clip : '', type: 'area' }], o => {
-        const m = String(o.l || '').match(/#\/join\/[^\s]+/);
-        if (!m) return toast('Nie widzę linku do planu – skopiuj całą wiadomość od trenera');
+      prompt2('Link od trenera', [{ k: 'l', label: 'Wklej całą wiadomość albo sam link', v: /join/i.test(clip) ? clip : '', type: 'area' }], o => {
+        // Messenger/Facebook potrafią podać link „zakodowany” (l.facebook.com/l.php?u=https%3A…%23%2Fjoin%2F…)
+        let t = String(o.l || ''); for (let i = 0; i < 3 && !/#\/join\//.test(t); i++) { try { t = decodeURIComponent(t); } catch (e) { t = t.replace(/%23/gi, '#').replace(/%2F/gi, '/'); } }
+        const m = t.match(/#\/join\/[^\s&"'<>]+/);
+        if (!m) return modal(`<h3>Nie widzę linku do planu</h3><p class="small muted">${/github\.io|trener/i.test(t) ? 'Wklejony tekst ma tylko adres aplikacji, bez końcówki <b>#/join/…</b>. Messenger czasem ją ucina – poproś trenera, żeby wysłał link jeszcze raz SMS-em albo WhatsAppem i skopiuj całą wiadomość.' : 'Skopiuj całą wiadomość od trenera (przytrzymaj ją → Kopiuj) i wklej tutaj.'}</p><button class="btn p w" data-x>OK</button>`, (mm, close) => mm.querySelector('[data-x]').onclick = close);
         location.hash = m[0];
       });
     };
