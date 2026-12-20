@@ -367,7 +367,9 @@ function renderWelcome() {
   <p class="muted">Dane podopiecznych są przechowywane <b>wyłącznie na tym telefonie</b>. Wczytaj plik <b>podopieczni-dane.json</b> przygotowany z Twoich Exceli albo zacznij od zera.</p>
   <button class="btn p w" id="imp">📂 Wczytaj plik z danymi</button><div style="height:10px"></div>
   <button class="btn w" id="gd">☁️ Pobierz dane z Dysku Google</button><div style="height:10px"></div>
-  <button class="btn w" id="fresh">Zacznij od zera</button></div></main>`;
+  <button class="btn w" id="fresh">Zacznij od zera</button></div>
+  ${Share.joinCard()}</main>`;
+  Share.bindJoinCard();
   document.getElementById('gd').onclick = () => Drive.connect();
   document.getElementById('imp').onclick = pickImport;
   document.getElementById('fresh').onclick = () => { DB = { app: 'trener', version: 1, clients: [] }; save(true); render(); };
@@ -486,7 +488,7 @@ function renderHome() {
   const arch = DB.clients.filter(c => c.archived);
   $app.innerHTML = `${topBar('Podopieczni', { right: `${Drive.icon()}<button class="ib" onclick="go('#/review')" aria-label="Do sprawdzenia">⚠️${amb ? `<span class="dot">${amb}</span>` : ''}</button><button class="ib" onclick="go('#/szablony')" aria-label="Szablony planów">📋</button><button class="ib" onclick="go('#/cal')" aria-label="Kalendarz">📅</button><button class="ib" onclick="go('#/settings')" aria-label="Ustawienia">⚙️</button>` })}
   <main><input class="search" id="q" placeholder="Szukaj podopiecznego…" value="${esc(ui.search)}">
-  ${q ? '' : Drive.banner() + Share.bar() + selfHomeCard() + measureReminderCard()}
+  ${q ? '' : (list.length || arch.length ? '' : Share.joinCard()) + Drive.banner() + Share.bar() + selfHomeCard() + measureReminderCard()}
   ${list.map(c => { const a = ambCount(c); return `<button class="card row" style="width:100%;text-align:left" onclick="go('#/c/${c.id}')">
     <div class="av" style="background:${colorFor(c.name)}">${esc(initials(c.name))}</div>
     <div class="grow"><div style="font-weight:700" class="ell">${esc(c.name)}</div>
@@ -495,6 +497,7 @@ function renderHome() {
   ${arch.length ? `<details class="card"><summary>Archiwum (${arch.length})</summary>${arch.map(c => `<div class="list-i" onclick="go('#/c/${c.id}')"><div class="grow">${esc(c.name)}</div><span class="muted">›</span></div>`).join('')}</details>` : ''}
   ${backupNag()}
   </main><button class="fab" id="add" aria-label="Dodaj">＋</button>`;
+  Share.bindJoinCard();
   const qi = document.getElementById('q');
   qi.oninput = () => { ui.search = qi.value; const pos = qi.selectionStart; renderHome(); const n = document.getElementById('q'); n.focus(); n.setSelectionRange(pos, pos); };
   document.getElementById('add').onclick = () => prompt2('Nowy podopieczny', [{ k: 'name', label: 'Imię i nazwisko' }], o => {

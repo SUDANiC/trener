@@ -230,7 +230,7 @@ const Share = (() => {
       if (al) { c.aliases = Object.assign({}, c.aliases || {}, al); const r = Privacy.revealFor(c, c); Object.assign(c, r); c.code = Object.keys(al).find(k => /^P\d+$/.test(k)) || c.code; save(true); }
       return location.replace('#/c/' + c.id);
     }
-    const has = DB && DB.clients && DB.clients.length && !isClient();
+    const has = DB && DB.clients && !isClient() && DB.clients.some(c => !c.self && ((c.plans || []).length || (c.sessions || []).length));
     $app.innerHTML = `${topBar('Twój plan treningowy')}<main>
       <div class="card"><div style="font-size:40px">💪</div><h2 style="margin:6px 0">Witaj!</h2><p class="small muted">Trener udostępnił Ci plan treningowy. Zaloguj się kontem Google, na które dostałeś zaproszenie, a potem w okienku Google wybierz plik <b>„podopieczny-…”</b>. Robisz to tylko raz.</p>
       <p class="small muted">Twoje dane trafiają tylko do trenera – na jego Dysk Google. Aplikacja nie ma dostępu do innych Twoich plików.</p>
@@ -243,6 +243,27 @@ const Share = (() => {
     if (D().tokenOk() && sessionStorage.getItem('trener-join-auto') !== fid) { sessionStorage.setItem('trener-join-auto', fid); setTimeout(() => openPicker(fid, key), 300); }
   }
   let DB_join = null;
+  // podopieczny, który otworzył aplikację bez linku (np. z ikony na ekranie głównym – na iPhonie ma ona osobną pamięć) – może wkleić link
+  function joinCard() {
+    let pend = null; try { pend = JSON.parse(localStorage.getItem('trener-join') || 'null'); } catch (e) {}
+    return `<div class="card" id="joincard" style="border-color:var(--accent)"><b>🔗 Jesteś podopiecznym?</b>
+      <div class="small muted" style="margin:4px 0 10px">Trener wysłał Ci link do planu. Wklej go tutaj – nie zakładaj własnej listy podopiecznych.</div>
+      ${pend ? `<button class="btn p w" data-jresume>▶ Dokończ dołączanie do planu</button><div style="height:8px"></div>` : ''}
+      <button class="btn ${pend ? '' : 'p '}w" data-jpaste>📋 Wklej link od trenera</button></div>`;
+  }
+  function bindJoinCard() {
+    const el = document.getElementById('joincard'); if (!el) return;
+    const r = el.querySelector('[data-jresume]');
+    if (r) r.onclick = () => { try { const j = JSON.parse(localStorage.getItem('trener-join')); location.hash = `#/join/${j.fid}/${j.key}${j.names ? '/' + j.names : ''}`; } catch (e) { toast('Wklej link jeszcze raz'); } };
+    el.querySelector('[data-jpaste]').onclick = async () => {
+      let clip = ''; try { clip = await navigator.clipboard.readText(); } catch (e) {}
+      prompt2('Link od trenera', [{ k: 'l', label: 'Wklej całą wiadomość albo sam link', v: /#\/join\//.test(clip) ? clip : '', type: 'area' }], o => {
+        const m = String(o.l || '').match(/#\/join\/[^\s]+/);
+        if (!m) return toast('Nie widzę linku do planu – skopiuj całą wiadomość od trenera');
+        location.hash = m[0];
+      });
+    };
+  }
   function loadScript(src) { return new Promise((ok, no) => { if ([...document.scripts].some(s => s.src === src)) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('Nie można załadować okna Google')); document.head.appendChild(s); }); }
   async function openPicker(fid, key) {
     const msg = t => { const el = document.getElementById('jmsg'); if (el) el.innerHTML = t; };
@@ -289,5 +310,5 @@ const Share = (() => {
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && D().tokenOk()) syncAll(false); if (document.visibilityState === 'hidden' && isClient()) { clearTimeout(timer); if (D().tokenOk()) syncAll(false); } });
     window.addEventListener('online', () => schedule());
   }
-  return { isClient, shareUi, keyUi, manageUi, syncAll, syncNow: () => syncAll(true), schedule, bar, inboxUi, inboxCount, clientBadge, renderJoin, init, _join: join, _link: link, _merge: merge, _payload: payload, _snapshot: snapshot, _planDiff: planDiff };
+  return { isClient, joinCard, bindJoinCard, shareUi, keyUi, manageUi, syncAll, syncNow: () => syncAll(true), schedule, bar, inboxUi, inboxCount, clientBadge, renderJoin, init, _join: join, _link: link, _merge: merge, _payload: payload, _snapshot: snapshot, _planDiff: planDiff };
 })();
