@@ -175,11 +175,22 @@ const Migrate = (() => {
     c.extraEx = all.filter(e => !used.has(e.id) && !seen.has(e.id) && seen.add(e.id));
     today.planId = A.id;
     log.push('Nowe plany A, B i C; trening z 29.12 przypisany do planu A');
-    // terminarz na tydzień 4–10.01
+    return true;
+  }
+
+  // ---- terminarz 30.12–10.01: rower w środy i niedziele, siłownia we wtorek (A), czwartek (B) i piątek (C)
+  const WEEKS = '2026-12-29-terminarz';
+  function schedule(log) {
+    if (!DB.clients.some(x => x.self)) return false;
     const ev = cal().events;
-    for (const [date, title, note] of [['2027-01-05', 'Trening A', 'po bieganiu'], ['2027-01-07', 'Trening B', 'po bieganiu'], ['2027-01-08', 'Trening C', null]])
-      if (!ev.some(e => e.date === date && e.type === 'sila')) ev.push({ id: `abc-${date}`, date, type: 'sila', dur: null, km: null, title, note });
-    log.push('Kalendarz: siłownia 5, 7 i 8 stycznia');
+    for (const [id, from, date, dur, note] of [
+      ['cl-2026-12-29-rower', '2026-12-29', '2026-12-30', 90, null], ['cl-2026-12-31-rower', '2026-12-31', '2027-01-03', 105, 'spokojnie, tętno do 140'],
+      ['cl-2027-01-05-rower', '2027-01-05', '2027-01-06', 90, null], ['cl-2027-01-07-rower', '2027-01-07', '2027-01-10', 120, 'spokojnie, tętno do 140']]) {
+      const e = ev.find(x => x.id === id);
+      if (e && e.date === from && !e.done) { Object.assign(e, { date, dur, note: e.note || note }); log.push(`Rower ${from} → ${date}, ${dur} min`); } // przeniesione ręcznie – nie ruszamy
+    }
+    for (const [date, title, note] of [['2026-12-31', 'Trening B', 'po bieganiu'], ['2027-01-01', 'Trening C', null], ['2027-01-05', 'Trening A', 'po bieganiu'], ['2027-01-07', 'Trening B', 'po bieganiu'], ['2027-01-08', 'Trening C', null]])
+      if (!ev.some(e => e.date === date && e.type === 'sila')) { ev.push({ id: `abc-${date}`, date, type: 'sila', dur: null, km: null, title, note }); log.push(`Siłownia ${date}: ${title}`); }
     return true;
   }
 
@@ -197,7 +208,8 @@ const Migrate = (() => {
     DB.migrations = DB.migrations || [];
     const a = once(ID, log => { fixTargets(log); fixSets(log); fixLost(log); fixEmpty(log); fixPairOldA(log); dropIncompleteB(log); moveToPair(log); });
     const b = once(ABC, newAbc);
-    return a || b;
+    const w = once(WEEKS, schedule);
+    return a || b || w;
   }
   return { run };
 })();
