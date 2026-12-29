@@ -178,18 +178,20 @@ const Migrate = (() => {
     return true;
   }
 
-  // ---- terminarz 30.12–10.01: rower w środy i niedziele, siłownia we wtorek (A), czwartek (B) i piątek (C)
+  // ---- terminarz 30.12–17.01 (ostatni tydzień to deload): rower w środy i niedziele, siłownia we wtorek (A), czwartek (B) i piątek (C)
   const WEEKS = '2026-12-29-terminarz';
   function schedule(log) {
     if (!DB.clients.some(x => x.self)) return false;
     const ev = cal().events;
     for (const [id, from, date, dur, note] of [
       ['cl-2026-12-29-rower', '2026-12-29', '2026-12-30', 90, null], ['cl-2026-12-31-rower', '2026-12-31', '2027-01-03', 105, 'spokojnie, tętno do 140'],
-      ['cl-2027-01-05-rower', '2027-01-05', '2027-01-06', 90, null], ['cl-2027-01-07-rower', '2027-01-07', '2027-01-10', 120, 'spokojnie, tętno do 140']]) {
+      ['cl-2027-01-05-rower', '2027-01-05', '2027-01-06', 90, null], ['cl-2027-01-07-rower', '2027-01-07', '2027-01-10', 120, 'spokojnie, tętno do 140'],
+      ['cl-2027-01-12-rower', '2027-01-12', '2027-01-13', 45, 'deload'], ['cl-2027-01-14-rower', '2027-01-14', '2027-01-17', 60, 'deload, spokojnie']]) {
       const e = ev.find(x => x.id === id);
       if (e && e.date === from && !e.done) { Object.assign(e, { date, dur, note: e.note || note }); log.push(`Rower ${from} → ${date}, ${dur} min`); } // przeniesione ręcznie – nie ruszamy
     }
-    for (const [date, title, note] of [['2026-12-31', 'Trening B', 'po bieganiu'], ['2027-01-01', 'Trening C', null], ['2027-01-05', 'Trening A', 'po bieganiu'], ['2027-01-07', 'Trening B', 'po bieganiu'], ['2027-01-08', 'Trening C', null]])
+    for (const [date, title, note] of [['2026-12-31', 'Trening B', 'po bieganiu'], ['2027-01-01', 'Trening C', null], ['2027-01-05', 'Trening A', 'po bieganiu'], ['2027-01-07', 'Trening B', 'po bieganiu'], ['2027-01-08', 'Trening C', null],
+      ['2027-01-12', 'Trening A', 'deload, po bieganiu'], ['2027-01-14', 'Trening B', 'deload, po bieganiu'], ['2027-01-15', 'Trening C', 'deload']])
       if (!ev.some(e => e.date === date && e.type === 'sila')) { ev.push({ id: `abc-${date}`, date, type: 'sila', dur: null, km: null, title, note }); log.push(`Siłownia ${date}: ${title}`); }
     return true;
   }
