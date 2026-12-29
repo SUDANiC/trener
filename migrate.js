@@ -196,6 +196,30 @@ const Migrate = (() => {
     return true;
   }
 
+  // ---- pierwsza lekcja pływania 8.01 o 11:00, przed siłownią
+  const SWIM = '2027-01-08-basen';
+  function swim(log) {
+    if (!DB.clients.some(x => x.self)) return false;
+    const ev = cal().events, date = '2027-01-08';
+    if (ev.some(e => e.date === date && e.type === 'basen')) return true; // wpisana już ręcznie
+    const gym = ev.findIndex(e => e.date === date && e.type === 'sila');
+    const e = { id: 'basen-2027-01-08', date, type: 'basen', dur: null, km: null, title: 'Basen 11:00', note: 'pierwsza lekcja' };
+    if (gym < 0) ev.push(e); // kalendarz pokazuje wpisy w kolejności na liście
+    else { ev.splice(gym, 0, e); if (!ev[gym + 1].note) ev[gym + 1].note = 'po basenie'; }
+    log.push('Basen 8 stycznia o 11:00, potem siłownia');
+    return true;
+  }
+
+  // ---- ćwiczenia usunięte w edycji planu traciły nazwę w historii („?”) – przywracamy
+  const NAMES = '2026-12-29-nazwy';
+  function lostNames(log) {
+    const c = DB.clients.find(x => x.self); if (!c) return false;
+    c.extraEx = c.extraEx || [];
+    for (const e of [{ id: 'mx0sqoyl01xae', name: 'Hollow rock', mode: 't' }, { id: 'mx0sqoyoscbyx', name: 'Core Palloff Press with Bund', mode: 'r' }])
+      if (!exById(c, e.id) && c.sessions.some(s => s.entries.some(en => en.exId === e.id))) { c.extraEx.push(e); log.push(`Przywrócona nazwa „${e.name}”`); }
+    return true;
+  }
+
   function once(id, fn) { // true, gdy poprawka się wykonała
     if (DB.migrations.includes(id)) return false;
     const log = [];
@@ -211,7 +235,9 @@ const Migrate = (() => {
     const a = once(ID, log => { fixTargets(log); fixSets(log); fixLost(log); fixEmpty(log); fixPairOldA(log); dropIncompleteB(log); moveToPair(log); });
     const b = once(ABC, newAbc);
     const w = once(WEEKS, schedule);
-    return a || b || w;
+    const p = once(SWIM, swim);
+    const n = once(NAMES, lostNames);
+    return a || b || w || p || n;
   }
   return { run };
 })();
