@@ -167,7 +167,7 @@ const Migrate = (() => {
     const all = [A, B, C].flatMap(p => p.exercises).concat(c.extraEx || []);
     const nA = warm(A).concat(C.exercises.slice(3));
     const nB = warm(B).concat([take('mx0sqoyl388fd'), take('mx0sqoylsel3g', 'abc-b1'), take('mx0sqoylau7ur', 'abc-b1'), take('mx0sqoylb92oa', 'abc-b2'), take('mx0sqoylsbqkr', 'abc-b2')]);
-    const nC = warm(C).concat([take('mx0sqoyluxakl', 'abc-c1'), take('mx0sqoylth0vt', 'abc-c1'), take('mx0sqoyl01xae', 'abc-c2'), take(pallof.id, 'abc-c2'), take(ROW, 'abc-c3'), take('mx0sqoylzkjvs', 'abc-c3'), take('mx0sqoyliu6j9')]);
+    const nC = warm(C).concat([take('mx0sqoylzkjvs', 'abc-c1'), take(ROW, 'abc-c1'), take('mx0sqoyluxakl', 'abc-c2'), take('mx0sqoylth0vt', 'abc-c2'), take('mx0sqoyl01xae', 'abc-c3'), take(pallof.id, 'abc-c3'), take('mx0sqoyliu6j9')]);
     if (nB.concat(nC).some(e => !e)) return false;
     A.exercises = nA; B.exercises = nB; C.exercises = nC;
     // ćwiczenia, które wypadły z planów, zostają w „extraEx”, żeby historia miała ich nazwy
