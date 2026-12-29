@@ -768,7 +768,7 @@ function renderPlanEdit(c, pid) {
       p.exercises.splice(i, 1, ne); save(); toast(`„${old.name}” → „${x.name}”`); renderPlanEdit(c, pid);
     });
   });
-  $app.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { const i = +b.dataset.del; confirmBox(`Usunąć „${p.exercises[i].name}” z planu?`, () => { p.exercises.splice(i, 1); save(); renderPlanEdit(c, pid); }); });
+  $app.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { const i = +b.dataset.del; confirmBox(`Usunąć „${p.exercises[i].name}” z planu?`, () => { (c.extraEx = c.extraEx || []).push(...p.exercises.splice(i, 1)); save(); renderPlanEdit(c, pid); }); }); // nazwa zostaje w historii
   document.getElementById('ord').onclick = () => reorderModal('Kolejność i superserie', p.exercises.map(e => ({ label: e.name, sub: targetText(e.target), ss: e.ss })), (order, ss) => {
     p.exercises = order.map((i, k) => Object.assign(p.exercises[i], { ss: ss[k] || undefined })); save(); renderPlanEdit(c, pid);
   });
