@@ -1,5 +1,5 @@
-/* Jednorazowe porządki w danych (grudzień 2026).
-   Uruchamia się raz po wczytaniu danych (także po pobraniu z Dysku). Każda poprawka sprawdza,
+/* Jednorazowe poprawki w danych (grudzień 2026).
+   Każda uruchamia się raz po wczytaniu danych (także po pobraniu z Dysku). Każda poprawka sprawdza,
    czy dane nadal wyglądają tak jak przed poprawką – jeśli ktoś coś już zmienił ręcznie, pomija ją. */
 'use strict';
 const Migrate = (() => {
@@ -148,17 +148,56 @@ const Migrate = (() => {
     log.push(`${k.name} → ${w.name} (plany A i B, rozgrzewka, notatki); stara karta w archiwum`);
   }
 
+  // ---- 29.12.2026: nowy układ własnych treningów trenera (A wtorek, B czwartek, C piątek)
+  // Wzór nowego A to trening z 29.12 zapisany w planie C. Zamieniamy zawartość planów, a nie ich nazwy:
+  // historia zostaje pod swoimi nazwami, a „dziś kolej na” liczy się dalej poprawnie (A → B → C).
+  const ABC = '2026-12-29-abc';
+  function newAbc(log) { // zwraca false, gdy na tym urządzeniu nie ma jeszcze treningu z 29.12 albo plany wyglądają inaczej
+    const c = (DB.clients || []).find(x => x.self); if (!c) return false;
+    const A = pl(c, 'mx0sqoylezadz'), B = pl(c, 'mx0sqoyl6pr9t'), C = pl(c, 'mx0sqoylr2w0n'), today = ses(c, 'my8pepjdwpo96');
+    if (!A || !B || !C || !today || today.live || today.planId !== C.id) return false;
+    const DEADLIFT = 'mx0sqoylnkbos', ROW = 'mx0sqoylfo2ax', PALLOF = 'Core Palloff Press with Bund';
+    const find = id => exById(c, id);
+    const warm = p => p.exercises.slice(0, 3);
+    const pallof = (c.extraEx || []).find(e => norm(e.name) === norm(PALLOF)) || { id: 'abc-pallof', name: PALLOF, mode: 'r' };
+    const take = (id, ss) => { const e = id === pallof.id ? pallof : find(id); return e && Object.assign({}, e, { target: e.target || { sets: 2 }, ss }); };
+    const same = (p, ids) => ids.every((id, i) => p.exercises[i] && p.exercises[i].id === id);
+    if (!same(A, ['mx0sqoylksqnb', 'mx0sqoylnsewa', 'mx0sqoylekypu']) || !same(B, ['mx0sqoylx3mn7', 'mx0sqoylua3xt', 'mx0sqoylvfgcc']) || !same(C, ['mx0sqoylo7h3k', 'mx0sqoylcpacq', 'mx0sqoyl5l2on', DEADLIFT])) return false;
+
+    const all = [A, B, C].flatMap(p => p.exercises).concat(c.extraEx || []);
+    const nA = warm(A).concat(C.exercises.slice(3));
+    const nB = warm(B).concat([take('mx0sqoyl388fd'), take('mx0sqoylsel3g', 'abc-b1'), take('mx0sqoylau7ur', 'abc-b1'), take('mx0sqoylb92oa', 'abc-b2'), take('mx0sqoylsbqkr', 'abc-b2')]);
+    const nC = warm(C).concat([take('mx0sqoyluxakl', 'abc-c1'), take('mx0sqoylth0vt', 'abc-c1'), take('mx0sqoyl01xae', 'abc-c2'), take(pallof.id, 'abc-c2'), take(ROW, 'abc-c3'), take('mx0sqoylzkjvs', 'abc-c3'), take('mx0sqoyliu6j9')]);
+    if (nB.concat(nC).some(e => !e)) return false;
+    A.exercises = nA; B.exercises = nB; C.exercises = nC;
+    // ćwiczenia, które wypadły z planów, zostają w „extraEx”, żeby historia miała ich nazwy
+    const used = new Set(c.plans.flatMap(p => p.exercises.map(e => e.id))), seen = new Set();
+    c.extraEx = all.filter(e => !used.has(e.id) && !seen.has(e.id) && seen.add(e.id));
+    today.planId = A.id;
+    log.push('Nowe plany A, B i C; trening z 29.12 przypisany do planu A');
+    // terminarz na tydzień 4–10.01
+    const ev = cal().events;
+    for (const [date, title, note] of [['2027-01-05', 'Trening A', 'po bieganiu'], ['2027-01-07', 'Trening B', 'po bieganiu'], ['2027-01-08', 'Trening C', null]])
+      if (!ev.some(e => e.date === date && e.type === 'sila')) ev.push({ id: `abc-${date}`, date, type: 'sila', dur: null, km: null, title, note });
+    log.push('Kalendarz: siłownia 5, 7 i 8 stycznia');
+    return true;
+  }
+
+  function once(id, fn) { // true, gdy poprawka się wykonała
+    if (DB.migrations.includes(id)) return false;
+    const log = [];
+    try { if (fn(log) === false) return false; } catch (e) { console.error('Migracja', id, e); return false; }
+    DB.migrations.push(id);
+    DB.migrationLog = (DB.migrationLog || []).concat([{ id, at: new Date().toISOString(), changes: log }]);
+    console.info('Porządki w danych:', log);
+    return true;
+  }
   function run() {
     if (!DB || !DB.clients || DB.mode === 'client') return false;
     DB.migrations = DB.migrations || [];
-    if (DB.migrations.includes(ID)) return false;
-    const log = [];
-    try { fixTargets(log); fixSets(log); fixLost(log); fixEmpty(log); fixPairOldA(log); dropIncompleteB(log); moveToPair(log); }
-    catch (e) { console.error('Migracja', e); return false; }
-    DB.migrations.push(ID);
-    DB.migrationLog = (DB.migrationLog || []).concat([{ id: ID, at: new Date().toISOString(), changes: log }]);
-    console.info('Porządki w danych:', log);
-    return true;
+    const a = once(ID, log => { fixTargets(log); fixSets(log); fixLost(log); fixEmpty(log); fixPairOldA(log); dropIncompleteB(log); moveToPair(log); });
+    const b = once(ABC, newAbc);
+    return a || b;
   }
   return { run };
 })();
