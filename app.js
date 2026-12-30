@@ -236,8 +236,8 @@ function libIndex() { // nazwa (fold) → {mode, img}
   if (LIBIDX && LIBIDX._r === !!REPDB && LIBIDX._e === !!EXDB) return LIBIDX;
   const m = new Map();
   for (const [, n, md] of EXLIB) m.set(fold(n), { mode: md });
-  for (const e of (EXDB || [])) if (!m.has(fold(e.n)) || !m.get(fold(e.n)).img) m.set(fold(e.n), { mode: (m.get(fold(e.n)) || {}).mode || e.md, img: e.img && e.img[0] ? EXDB_IMG + e.img[0] : null });
-  for (const e of (REPDB || [])) m.set(fold(e.n), { mode: e.md, img: e.img });
+  for (const e of (EXDB || [])) if (!m.has(fold(e.n)) || !m.get(fold(e.n)).img) m.set(fold(e.n), { mode: (m.get(fold(e.n)) || {}).mode || e.md, img: e.img && e.img[0] ? EXDB_IMG + e.img[0] : null, en: e.en });
+  for (const e of (REPDB || [])) m.set(fold(e.n), { mode: e.md, img: e.img, en: e.en });
   LIBIDX = { map: m, _r: !!REPDB, _e: !!EXDB };
   return LIBIDX;
 }
@@ -1087,7 +1087,7 @@ function renderSession(c, sid) {
   ${isDeload(c, s) ? `<div class="card small" style="border-color:var(--warn);background:rgba(245,158,11,.08)">🟡 <b>Trening deloadowy</b> – jego ciężary nie będą podpowiadane jako „poprzednio”.</div>` : ''}
   ${done ? `<div class="card" style="border-color:var(--ok)"><div style="font-weight:800;font-size:18px">Trening zapisany 💪</div>
     <div class="row" style="margin:10px 0"><div class="stat"><b>${s.dur || 0} min</b><span class="tiny muted">czas</span></div><div class="stat"><b>${nSets}</b><span class="tiny muted">serie robocze</span></div><div class="stat"><b>${fmtNum(Math.round(vol))} kg</b><span class="tiny muted">objętość</span></div></div>
-    <button class="btn ok w" id="rep" style="margin-bottom:8px">📤 Wyślij raport podopiecznemu</button>
+    <div class="row" style="margin-bottom:8px"><button class="btn ok grow" id="rep">📄 ${DB.mode === 'client' ? 'Raport PDF' : 'Wyślij raport'}</button><button class="btn grow" id="strava" style="background:#fc4c02;border-color:#fc4c02;color:#fff">🏅 Do Stravy</button></div>
     <div class="row"><button class="btn p grow" id="toc">👤 ${esc(c.name.split(' ')[0])}</button><button class="btn grow" id="toh">🏠 Ekran główny</button></div></div>` : ''}
   <div class="small muted" style="margin-bottom:10px">${sessWhen(s, c)}${s.dur ? ` · ${s.dur} min` : ''}</div>
   ${s.entries.map((en, ei) => `<div class="card"><div class="ex-h"><div class="ex-ic">🏋️</div><div class="grow"><div class="ex-n">${esc(exName(c, en.exId))}</div>${en.swapFor ? `<div class="tiny muted">zamiast: ${esc(exName(c, en.swapFor))}</div>` : ''}</div>${s.members && en.member ? memberChip(c, en.member) : ''}</div>
@@ -1097,11 +1097,13 @@ function renderSession(c, sid) {
   $app.querySelectorAll('[data-fix]').forEach(b => b.onclick = () => { const [ei, si] = b.dataset.fix.split(':').map(Number); const en = s.entries[ei], x = en.sets[si]; editSet(x, () => { for (const y of en.sets) if (y !== x && y.dup && y.raw === x.raw) { y.kg = x.kg; y.reps = x.reps; y.sec = x.sec; delete y.amb; delete y.why; } save(); renderSession(c, sid); }); });
   if (done) {
     document.getElementById('rep').onclick = () => Report.menuFor(c, s);
+    document.getElementById('strava').onclick = () => Report.stravaFor(c, s);
     document.getElementById('toc').onclick = () => { ui.justDone = null; location.replace('#/c/' + c.id); };
     document.getElementById('toh').onclick = () => { ui.justDone = null; location.replace('#/'); };
   }
   document.getElementById('sm').onclick = () => menu([
     { label: 'Raport PDF / obrazek', icon: '📤', fn: () => Report.menuFor(c, s) },
+    { label: 'Tekst do Stravy', icon: '🏅', fn: () => Report.stravaFor(c, s) },
     { label: 'Edytuj serie', icon: '✏️', fn: () => go(`#/c/${c.id}/w/${s.id}`) },
     { label: isDeload(c, s) ? 'To nie był deload (podpowiadaj te ciężary)' : 'Oznacz jako deload (nie podpowiadaj ciężarów)', icon: '🟡', fn: () => { s.deload = !isDeload(c, s); save(); renderSession(c, sid); } },
     { label: 'Ustaw datę', icon: '📅', fn: () => prompt2('Data treningu', [{ k: 'd', label: 'Data (RRRR-MM-DD)', v: (s.date || new Date().toISOString()).slice(0, 10) }], o => { if (/^\d{4}-\d{2}-\d{2}$/.test(o.d)) { s.date = new Date(o.d + 'T12:00:00').toISOString(); save(); renderSession(c, sid); } else toast('Zły format daty'); }) },
