@@ -154,6 +154,61 @@ const Report = (() => {
           { label: 'Podgląd raportu', icon: '👁️', fn: () => modal(`<img src="${preview(c, s)}" style="width:100%;border-radius:12px"><div style="height:10px"></div><button class="btn p w" data-x>Zamknij</button>`, (m, close) => m.querySelector('[data-x]').onclick = close) }]);
   }
 
+  // ---------------------------------------------------------- tekst do Stravy
+  // Strava nie przyjmuje gotowego opisu z innej aplikacji, więc tekst się kopiuje. Zapis „3x10 60 kg” czyta też
+  // import ćwiczeń z tekstu w aplikacji Strava. Notatki i imiona pomijamy – opis na Stravie widzą inni.
+  function stravaText(c, s, member, en) {
+    const group = s.members && s.members.length > 1;
+    const mine = s.entries.filter(e => !group || (entryMember(s, e) || member) === member);
+    const num = n => en ? fmtNum(n).replace(',', '.') : fmtNum(n);
+    const ok = x => x.type !== 'w' && (x.reps != null || x.sec); // bez rozgrzewkowych
+    let nSets = 0, vol = 0; const lines = [];
+    for (const e of mine) {
+      const sets = e.sets.filter(ok); if (!sets.length) continue;
+      const runs = []; // kolejne takie same serie razem: 3x10 60 kg
+      for (const x of sets) {
+        nSets++; vol += setVol(c, e, x);
+        const what = (x.reps != null ? num(x.reps) : x.sec + ' s') + (x.kg ? ` ${num(x.kg)} kg` : '') + (x.reps != null && x.sec ? ` (${x.sec} s)` : '');
+        const last = runs[runs.length - 1];
+        if (last && last.what === what) last.n++; else runs.push({ n: 1, what });
+      }
+      const pl = exName(c, e.exId), li = en && typeof libInfo === 'function' ? libInfo(pl) : null;
+      lines.push(`${(li && li.en) || pl}: ${runs.map(r => `${r.n}x${r.what}`).join(', ')}`);
+    }
+    const sum = [s.dur ? `⏱ ${s.dur} min` : '', nSets ? `${en ? 'sets' : 'serie'}: ${nSets}` : '', vol ? `${en ? 'volume' : 'objętość'}: ${fmtNum(Math.round(vol))} kg` : ''].filter(Boolean).join(' · ');
+    const p = plan(c, group && s.planIds ? s.planIds[member] : s.planId);
+    return { title: `${p ? p.name : 'Trening siłowy'} 💪`, text: [sum, lines.join('\n')].filter(Boolean).join('\n\n') };
+  }
+  function stravaFor(c, s) {
+    if (s.members && s.members.length > 1) return menu(s.members.map(m => ({ label: m, icon: '👤', fn: () => stravaUi(c, s, m) })));
+    stravaUi(c, s, null);
+  }
+  function stravaUi(c, s, member) {
+    const o = stravaText(c, s, member, false);
+    modal(`<h3>🏅 Tekst do Stravy${member ? ' · ' + esc(member) : ''}</h3>
+      <label class="field"><span>Tytuł</span><div class="row"><input class="inp" data-t value="${esc(o.title)}"><button class="btn" data-ct style="flex:none">Kopiuj</button></div></label>
+      <label class="field"><span>Opis (możesz poprawić)</span><textarea class="inp" data-d style="min-height:190px">${esc(o.text)}</textarea></label>
+      <label class="row small" style="margin-bottom:10px"><input type="checkbox" data-en style="width:22px;height:22px;flex:none"><span>Angielskie nazwy ćwiczeń (gdy Strava nie rozpozna polskich)</span></label>
+      <button class="btn p w" data-cd>📋 Kopiuj opis</button>
+      ${navigator.share ? '<div style="height:8px"></div><button class="btn w" data-sh>📤 Wyślij tekst (np. Messengerem)</button>' : ''}
+      <p class="tiny muted" style="margin:10px 0 0"><b>Trening z zegarka jest już na Stravie?</b> Otwórz go → edytuj → wklej w opis.<br><b>Nie ma go?</b> Strava → ＋ → aktywność ręczna → trening siłowy → wklej.<br><b>Serie i mapa mięśni:</b> przy dodawaniu ćwiczeń w aplikacji Strava wybierz import z tekstu i wklej to samo.</p>`, m => {
+      const T = m.querySelector('[data-t]'), A = m.querySelector('[data-d]');
+      const copy = async (el, msg) => {
+        try { await navigator.clipboard.writeText(el.value); toast(msg); }
+        catch (e) { el.focus(); el.select(); let done = false; try { done = document.execCommand('copy'); } catch (e2) {} toast(done ? msg : 'Zaznaczono – wybierz „Kopiuj”'); }
+      };
+      m.querySelector('[data-ct]').onclick = e => { e.preventDefault(); copy(T, 'Skopiowano tytuł'); };
+      m.querySelector('[data-cd]').onclick = () => copy(A, 'Skopiowano opis – wklej w Stravie');
+      m.querySelector('[data-en]').onchange = async e => {
+        const box = e.target;
+        if (box.checked) { try { await loadExdb(); } catch (x) {} try { await loadRepdb(); } catch (x) {} } // bez internetu zostają polskie nazwy
+        A.value = stravaText(c, s, member, box.checked).text;
+        if (box.checked && !s.entries.some(en => (libInfo(exName(c, en.exId)) || {}).en)) toast('Nie znalazłem angielskich nazw');
+      };
+      const sh = m.querySelector('[data-sh]'); if (sh) sh.onclick = async () => { try { await navigator.share({ text: T.value + '\n\n' + A.value }); } catch (e) {} };
+    });
+  }
+
   // ---------------------------------------------------------- dokumenty (ankieta, ocena, pomiary, profil)
   function docPages(spec) {
     const cvs = []; let g, y;
@@ -259,5 +314,5 @@ const Report = (() => {
   }
   const formPdf = (c, f) => docMenu(formSpec(c, f));
   const profilePdf = (c, mem) => docMenu(profileSpec(c, mem));
-  return { share, menuFor, pages, pdfFromCanvases, formPdf, profilePdf, docPages, formSpec, profileSpec };
+  return { share, menuFor, stravaFor, stravaText, pages, pdfFromCanvases, formPdf, profilePdf, docPages, formSpec, profileSpec };
 })();
