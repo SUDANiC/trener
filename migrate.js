@@ -196,6 +196,24 @@ const Migrate = (() => {
     return true;
   }
 
+  // ---- 1.01.2027: trzeci plan jednej osoby – do zrobienia samemu (poza rotacją A/B); nazwy jak w bibliotece, żeby były ilustracje
+  const SOLO = '2027-01-01-solo-c';
+  function soloPlan(log) {
+    const c = cl('32e8322770'); if (!c) return false;
+    const id = 'solo-c-20270101'; if (pl(c, id)) return true;
+    const ex = (n, name, mode, reps, more) => Object.assign({ id: `${id}-${n}`, name, mode, target: { sets: 3, reps, raw: '' } }, more);
+    c.plans.push({ id, name: 'Trening C', member: null, archived: false, solo: true, exercises: [
+      ex(1, 'Wyciskanie hantli na ławce płaskiej', 'kgr', '12'),
+      ex(2, 'Prostowanie nóg na maszynie', 'kgr', '12'),
+      ex(3, 'Face pull na wyciągu', 'kgr', '12'),
+      ex(4, 'Przywodzenie nóg na maszynie', 'kgr', '12'),
+      ex(5, 'Pallof press z gumą', 'r', '10 na stronę', { lastHint: 'czarna guma × 10' }),
+      ex(6, 'Martwy robak (dead bug)', 'r', '12–16', { note: 'Powtórzenia łącznie na obie strony, bez ciężaru', lastHint: 'ok. 20 powt. bez ciężaru' }),
+    ] });
+    log.push(`${c.name}: dodany „Trening C” do zrobienia samemu`);
+    return true;
+  }
+
   function once(id, fn) { // true, gdy poprawka się wykonała
     if (DB.migrations.includes(id)) return false;
     const log = [];
@@ -211,7 +229,8 @@ const Migrate = (() => {
     const a = once(ID, log => { fixTargets(log); fixSets(log); fixLost(log); fixEmpty(log); fixPairOldA(log); dropIncompleteB(log); moveToPair(log); });
     const b = once(ABC, newAbc);
     const w = once(WEEKS, schedule);
-    return a || b || w;
+    const s = once(SOLO, soloPlan);
+    return a || b || w || s;
   }
   return { run };
 })();
