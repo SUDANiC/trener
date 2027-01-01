@@ -314,5 +314,5 @@ const Report = (() => {
   }
   const formPdf = (c, f) => docMenu(formSpec(c, f));
   const profilePdf = (c, mem) => docMenu(profileSpec(c, mem));
-  return { share, menuFor, stravaFor, stravaText, pages, pdfFromCanvases, formPdf, profilePdf, docPages, formSpec, profileSpec };
+  return { share, deliver, wrap, roundRect, slug, menuFor, stravaFor, stravaText, pages, pdfFromCanvases, formPdf, profilePdf, docPages, formSpec, profileSpec };
 })();

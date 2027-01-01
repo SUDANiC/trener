@@ -576,7 +576,8 @@ function renderClient(c) {
 // ------------------------------------------------------------------ rotacja planów (A/B/C…): który trening teraz?
 function planOfSession(s, member) { if (s.planIds && member && s.planIds[member]) return s.planIds[member]; if (!member || !s.member || s.member === member || (s.members || []).includes(member)) return s.planId; return null; }
 function rotation(c, member) {
-  const act = c.plans.filter(p => !p.archived && p.exercises.length && (!member || !p.member || p.member === member));
+  // plany do zrobienia samemu (solo) nie wchodzą w rotację
+  const act = c.plans.filter(p => !p.archived && !p.solo && p.exercises.length && (!member || !p.member || p.member === member));
   if (act.length < 2) return null;
   const ses = sortedSessions(c).filter(s => !s.live);
   const lastIdx = {}, seq = [];
@@ -608,16 +609,17 @@ function shortPlan(n) { const m = String(n).match(/(?:^|\s|-)([A-Z])(?:\s*[-–:
 function planPreview(c, p) {
   const names = p.exercises.map(e => e.name).join(', ');
   const n = c.sessions.filter(s => s.planId === p.id).length;
-  return `<div class="card"><div class="row" onclick="go('#/c/${c.id}/p/${p.id}')"><div class="grow"><div style="font-weight:700">${esc(p.name)} ${p.member ? `<span class="chip blue">${esc(p.member)}</span>` : ''}</div>
+  return `<div class="card"><div class="row" onclick="go('#/c/${c.id}/p/${p.id}')"><div class="grow"><div style="font-weight:700">${esc(p.name)} ${p.member ? `<span class="chip blue">${esc(p.member)}</span>` : ''}${p.solo ? '<span class="chip green">🏠 samodzielnie</span>' : ''}</div>
   <div class="small muted" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(names)}</div>
   <div class="tiny muted" style="margin-top:4px">${p.exercises.length} ćw. · ${n} treningów</div></div><span class="muted">›</span></div>
-  <button class="btn p w" style="margin-top:10px" onclick="startWorkout('${c.id}','${p.id}')">▶ Rozpocznij trening</button></div>`;
+  <button class="btn p w" style="margin-top:10px" onclick="startWorkout('${c.id}','${p.id}')">▶ Rozpocznij trening</button>${p.solo && !Share.isClient() ? `<button class="btn w" style="margin-top:8px" onclick="PlanShare.ui(client('${c.id}'),plan(client('${c.id}'),'${p.id}'))">📤 Udostępnij plan</button>` : ''}</div>`;
 }
 function clientPlans(c) {
   if (!c.plans.length) return `<div class="empty">Brak planów. Dodaj pierwszy przyciskiem ＋</div>`;
-  const active = c.plans.filter(p => !p.archived), old = c.plans.filter(p => p.archived);
+  const active = c.plans.filter(p => !p.archived && !p.solo), solo = c.plans.filter(p => !p.archived && p.solo), old = c.plans.filter(p => p.archived);
   const grp = (c.members || []).length >= 2 && active.length ? `<button class="btn p w" style="margin-bottom:12px" onclick="startWorkout('${c.id}','${(rotation(c, c.members[0]) || { next: active[0] }).next.id}')">👥 Trening wspólny (${c.members.map(esc).join(' + ')})</button>` : '';
   return nextPlanCard(c) + grp + active.map(p => planPreview(c, p)).join('') +
+    (solo.length ? `<div class="sec">Do zrobienia samemu</div>${solo.map(p => planPreview(c, p)).join('')}` : '') +
     (old.length ? `<details class="card"><summary>Starsze plany (${old.length})</summary>${old.map(p => `<div class="list-i" onclick="go('#/c/${c.id}/p/${p.id}')"><div class="grow">${esc(p.name)}</div><span class="muted">›</span></div>`).join('')}</details>` : '');
 }
 // para/grupa bez ustawionych osób, np. „Ania + Tomek” → ['Ania', 'Tomek']
@@ -722,14 +724,17 @@ function renderPlan(c, pid) {
   ensureLib(() => { if (location.hash.endsWith('/p/' + pid)) { const y = scrollY; renderPlan(c, pid); scrollTo(0, y); } });
   const n = c.sessions.filter(s => s.planId === p.id).length;
   $app.innerHTML = `${topBar(esc(p.name), { back: 1, right: `<button class="ib" id="pm">⋯</button>` })}<main>
-  <div class="small muted" style="margin-bottom:10px">${esc(c.name)}${p.member ? ' · ' + esc(p.member) : ''} · ${p.exercises.length} ćwiczeń · ${n} treningów</div>
+  <div class="small muted" style="margin-bottom:10px">${esc(c.name)}${p.member ? ' · ' + esc(p.member) : ''} · ${p.exercises.length} ćwiczeń · ${n} treningów${p.solo ? ' · <span class="chip green">🏠 samodzielnie</span>' : ''}</div>
   <button class="btn p w" onclick="startWorkout('${c.id}','${p.id}')">▶ Rozpocznij trening</button>
+  ${Share.isClient() ? '' : '<button class="btn w" id="psh" style="margin-top:8px">📤 Udostępnij plan (obrazek / PDF)</button>'}
   <div class="sec">Ćwiczenia</div>
   ${(() => { const L = ssLabelsFor(p.exercises.map(e => e.ss)); return p.exercises.map((e, i) => { const l = lastFor(c, e); const sets = l ? l.en.sets.filter(x => x.kg != null || x.reps != null || x.sec || x.raw) : [];
     return `<div class="card" ${L[i] ? 'style="border-left:4px solid #c084fc"' : ''} onclick="go('#/c/${c.id}/e/${e.id}')"><div class="ex-h"><div class="ex-ic" style="position:relative">${exIcon(e.name)}${L[i] ? `<b style="position:absolute;top:-6px;left:-6px;font-size:11px;background:#c084fc;color:#111;border-radius:8px;padding:0 4px">${L[i]}</b>` : ''}</div><div class="grow"><div class="ex-n">${esc(e.name)}</div>
     <div class="tiny muted">${targetText(e.target) ? 'Cel: ' + esc(targetText(e.target)) : 'bez zakresu'}${e.note ? ' · ' + esc(e.note) : ''}</div></div>${e.link ? `<a href="${esc(e.link)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">▶</a>` : ''}</div>
-    ${sets.length ? `<div class="small"><span class="muted">Ostatnio:</span> ${sets.map(setText).join('<span class="muted"> · </span>')}</div>` : '<div class="small muted">Brak historii</div>'}</div>`; }).join(''); })() || '<div class="empty">Plan jest pusty – dodaj ćwiczenia w edycji</div>'}
+    ${e.lastHint && !(l && l.s.date) ? `<div class="small"><span class="muted">Ostatnio:</span> ${esc(e.lastHint)}</div>` : sets.length ? `<div class="small"><span class="muted">Ostatnio:</span> ${sets.map(setText).join('<span class="muted"> · </span>')}</div>` : '<div class="small muted">Brak historii</div>'}</div>`; }).join(''); })() || '<div class="empty">Plan jest pusty – dodaj ćwiczenia w edycji</div>'}
+  ${PlanShare.tipOf(p) ? `<div class="card flag"><b>💡 Rada na koniec</b><div class="small" style="margin-top:4px">${esc(PlanShare.tipOf(p))}</div></div>` : ''}
   <button class="btn w" onclick="go('#/c/${c.id}/p/${p.id}/edit')">✏️ Edytuj plan</button></main>`;
+  const psh = document.getElementById('psh'); if (psh) psh.onclick = () => PlanShare.ui(c, p);
   document.getElementById('pm').onclick = () => menu([
     { label: 'Edytuj plan', icon: '✏️', fn: () => go(`#/c/${c.id}/p/${p.id}/edit`) },
     { label: 'Wyślij do Hevy (kopiuj dla Claude)', icon: '📤', fn: () => hevyExport(c, [p]) },
@@ -745,11 +750,15 @@ function renderPlanEdit(c, pid) {
   $app.innerHTML = `${topBar(c.tpl ? 'Edycja szablonu' : 'Edycja planu', { back: 1, right: `<button class="btn sm p" data-act="back">Gotowe</button>` })}<main>
   <label class="field"><span>${c.tpl ? 'Nazwa szablonu' : 'Nazwa planu'}</span><input class="inp" id="pn" value="${esc(p.name)}"></label>
   ${c.members && c.members.length ? `<label class="field"><span>Dla kogo</span><select class="inp" id="pmb"><option value="">${c.members.length === 2 ? 'Oboje' : 'Wszyscy'}</option>${c.members.map(m => `<option ${p.member === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>` : ''}
+  ${c.tpl ? '' : `<label class="row small" style="margin-bottom:10px"><input type="checkbox" id="pso" ${p.solo ? 'checked' : ''} style="width:22px;height:22px;flex:none"><span>🏠 Do zrobienia samemu (nie podpowiadaj w „Dziś kolej na”)</span></label>
+  ${p.solo ? `<label class="field"><span>Rada na koniec planu</span><textarea class="inp" id="pti" placeholder="${esc(PlanShare.TIP)}">${esc(p.tip || '')}</textarea></label>` : ''}`}
   <div class="row" style="margin:18px 2px 8px"><div class="sec grow" style="margin:0">Ćwiczenia</div><button class="btn sm" id="ord">↕️ Kolejność i superserie</button></div>
   ${p.exercises.map((e, i) => `<div class="card" ${L[i] ? 'style="border-left:4px solid #c084fc"' : ''}><div class="row"><div class="grow"><div style="font-weight:700">${L[i] ? `<span style="color:#c084fc">${L[i]}</span>` : i + 1 + '.'} ${esc(e.name)}</div><div class="tiny muted">${e.target && e.target.sets > 12 ? '<b class="hl">⚠️ sprawdź liczbę serii</b> · ' : ''}${esc(targetText(e.target) || 'bez zakresu')} · ${MODES[exMode(c, e)][0]}${e.note ? ' · 📌 ' + esc(e.note) : ''}</div></div>
   <button class="ib" data-sw="${i}" title="Zamień na inne">🔄</button><button class="ib" data-ed="${i}">✏️</button><button class="ib" data-del="${i}">🗑️</button></div></div>`).join('')}
   <button class="btn p w" id="ae">＋ Dodaj ćwiczenie</button></main>`;
   document.getElementById('pn').oninput = e => { p.name = e.target.value; save(); };
+  const so = document.getElementById('pso'); if (so) so.onchange = () => { if (so.checked) p.solo = true; else delete p.solo; save(); renderPlanEdit(c, pid); };
+  const ti = document.getElementById('pti'); if (ti) ti.oninput = () => { p.tip = ti.value.trim(); save(); };
   const mb = document.getElementById('pmb'); if (mb) mb.onchange = () => { p.member = mb.value || null; save(); };
   const exForm = (e, fn) => prompt2(e ? 'Ćwiczenie' : 'Nowe ćwiczenie', [
     { k: 'name', label: 'Nazwa', v: e && e.name, list: 1 },
@@ -826,7 +835,8 @@ function buildEntries(c, p, member) {
     const all = prevSets(l), warm = all.filter(x => x.type === 'w'), prev = all.filter(x => x.type !== 'w');
     const ts = e.target && +e.target.sets; // > 12 serii to prawie na pewno błąd importu (np. 100 powtórzeń wpisane jako serie)
     const n = ts >= 1 && ts <= 12 ? ts : (prev.length ? Math.min(prev.length, 6) : 3);
-    const mk = (pv, type) => { const o = { kg: pv.kg ?? null, reps: pv.reps ?? null, sec: pv.sec ?? null, done: false, ph: true }; if (type) o.type = type; return o; };
+    const fs = e.mode && MODES[e.mode] ? MODES[e.mode][1] : ['kg', 'reps', 'sec'], g = (pv, k) => fs.includes(k) ? pv[k] ?? null : null; // bez ukrytych wartości spoza rodzaju zapisu (np. kg przy gumie)
+    const mk = (pv, type) => { const o = { kg: g(pv, 'kg'), reps: g(pv, 'reps'), sec: g(pv, 'sec'), done: false, ph: true }; if (type) o.type = type; return o; };
     return { exId: e.id, member: member || null, ss: e.ss ? e.ss + '@' + (member || '') : null, mode: e.mode || null, sets: warm.map(w => mk(w, 'w')).concat(Array.from({ length: n }, (_, i) => { const pv = prev[i] || prev[prev.length - 1] || {}; return mk(pv, pv.type && pv.type !== 'w' ? pv.type : null); })) };
   });
 }
@@ -846,7 +856,7 @@ function groupStart(c, p) {
     if (!p.member || p.member === m) return p.id;
     const same = plans.find(x => x.member === m && norm(x.name) === norm(p.name));
     if (same) return same.id;
-    const mine = plans.filter(x => x.member === m);
+    const mine = plans.filter(x => x.member === m && !x.solo);
     return mine.length ? mine[0].id : p.id;
   };
   const opts = m => `<option value="">— nie ćwiczy —</option>` + plans.map(x => `<option value="${x.id}" ${pick(m) === x.id ? 'selected' : ''}>${esc(x.name)}${x.member ? ' · ' + esc(x.member) : ''}</option>`).join('');
